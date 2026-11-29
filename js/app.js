@@ -1604,7 +1604,12 @@ function walletHTML() {
   if (sec === 'deposit') {
     sectionBody = depositPanel;
   } else if (sec === 'withdraw') {
-    sectionBody = withdrawCardHTML(w);
+    // Loading bar (Prince, 2026-11-29): shown only while the
+    // winners rule gates this user — it just keeps loading
+    // until the user gets there. The number is never written.
+    const gated = showWithdraw && !privileged && w.has_won && (Number(w.deposits_completed) || 0) < 6;
+    const pct = Math.min(100, Math.round(((Number(w.deposits_completed) || 0) / 6) * 100));
+    sectionBody = (gated ? '<div class="card"><div class="muted">Withdrawals of winnings unlock after a few more deposits.</div><div class="vbar"><i style="width:' + pct + '%"></i></div></div>' : '') + withdrawCardHTML(w);
   } else {
     sectionBody = '<div class="card"><h3>Transactions</h3>' + (tx || '<p class="empty">No transactions yet.</p>') + '</div>';
   }
@@ -2524,6 +2529,7 @@ document.addEventListener('submit', async e => {
       if (err.code === 'maintenance_mode') { toast(err.detail || 'The site is under maintenance — please check back soon.'); return; }
       if (err.code === 'withdrawal_below_minimum') { toast(err.detail || ('Minimum withdrawal is ' + money(wdMin()) + '.')); return; }
       if (err.code === 'insufficient_balance') { toast('Insufficient balance for that withdrawal.'); return; }
+      if (err.code === 'withdrawal_locked') { toast('Withdrawals of winnings unlock after a few more deposits.'); return; }
 
       errToast(err, 'Withdrawal request failed.');
     }

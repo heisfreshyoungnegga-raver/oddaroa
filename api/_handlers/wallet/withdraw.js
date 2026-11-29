@@ -1,9 +1,13 @@
 const { sql, readBody, send, guard, requireAuth, ensureAdminTables, ensurePaymentTables, getSettings, currencyOfPhone, moneyRules, withdrawFloorFor, maintenanceBlocked } = require('../../_lib');
 
 // Withdrawal request: the balance is held immediately. Withdrawals
-// need only the minimum + balance (Prince, 2026-11-28 — all 3 stages
-// removed, so there is no deposit gate, no verification fee and no NTT
-// fee). Admin rejection refunds the hold automatically.
+// need the minimum + balance, plus the 6-DEPOSIT RULE (Prince,
+// 2026-11-29): it only applies to a user who has deposited AND won
+// and is now withdrawing — such a user needs 6 completed deposits
+// before withdrawing winnings. Users who never won, users with 6+
+// deposits, and admins/super admins are not gated. There is no
+// verification fee and no NTT fee (all 3 stages were removed
+// 2026-11-28). Admin rejection refunds the hold automatically.
 module.exports = guard(async (req, res) => {
   if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
   const auth = requireAuth(req, res);
@@ -24,7 +28,7 @@ module.exports = guard(async (req, res) => {
   // so the super admin's confirm can fire the transfer. Ghana accounts
   // keep paying out to MoMo exactly as before.
   await ensurePaymentTables();
-  const urows = await sql('select phone from users where id = $1', [auth.uid]);
+  const urows = await sql('select phone, role from users where id = $1', [auth.uid]);
   const isNgn = urows.length && currencyOfPhone(urows[0].phone) === 'NGN';
   // Minimum withdrawal (Prince, 2026-11-25): GHS 2,000 / NGN 232,000
   // by default. The super admin can change both amounts in Platform
@@ -54,6 +58,23 @@ module.exports = guard(async (req, res) => {
     const realBal = Math.round(((urow.length ? Number(urow[0].balance_ghs || 0) : 0) - bonusHeld) * 100) / 100;
     if (amount > realBal) {
       return send(res, 400, { error: 'bonus_not_withdrawable', detail: 'Bonus money can be staked but not withdrawn. Your withdrawable balance is ' + realBal.toFixed(2) + '.' });
+    }
+  }
+  // 6-DEPOSIT RULE (Prince, 2026-11-29): only for a user who has
+  // deposited AND won and is now withdrawing. The count is never
+  // shown to the user (Prince, 2026-11-28).
+  const role = urows.length ? String(urows[0].role || '') : '';
+  if (role !== 'admin' && role !== 'super_admin') {
+    const gate = await sql(
+      `select completed_deposit_count($1) as deposits,
+         (select count(*) from bets where user_id = $1 and status = 'won') as won_bets,
+         (select count(*) from wallet_transactions where user_id = $1 and kind = 'game_win' and status = 'completed') as won_games`,
+      [auth.uid]
+    );
+    const deposits = gate.length ? Number(gate[0].deposits || 0) : 0;
+    const hasWon = gate.length && (Number(gate[0].won_bets || 0) + Number(gate[0].won_games || 0)) > 0;
+    if (hasWon && deposits < 6) {
+      return send(res, 403, { error: 'withdrawal_locked', reason: 'min_deposit' });
     }
   }
   const rows = await sql(

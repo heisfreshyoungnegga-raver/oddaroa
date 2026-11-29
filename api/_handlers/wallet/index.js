@@ -5,7 +5,7 @@ module.exports = guard(async (req, res) => {
   if (!auth) return;
   const [userRows, countRows, txns, gateRows] = await Promise.all([
     sql('select balance_ghs, bonus_ghs, phone, role, kyc_fee_paid, kyc_verified from users where id = $1', [auth.uid]),
-    sql('select completed_deposit_count($1) as n, completed_deposit_total($1) as total', [auth.uid]),
+    sql(`select completed_deposit_count($1) as n, completed_deposit_total($1) as total, (select count(*) from bets where user_id = $1 and status = 'won') as won_bets, (select count(*) from wallet_transactions where user_id = $1 and kind = 'game_win' and status = 'completed') as won_games`, [auth.uid]),
     sql('select id, kind, method, amount_ghs, status, external_ref, created_at from wallet_transactions where user_id = $1 order by created_at desc limit 50', [auth.uid]),
     sql(`select
         (select coalesce(sum(amount_ghs), 0) from wallet_transactions where user_id = $1 and kind = 'deposit' and status = 'completed') as lifetime,
@@ -22,13 +22,12 @@ module.exports = guard(async (req, res) => {
   const minSettings = await getSettings(['deposit_min_ghs', 'deposit_min_ngn']);
   const depMin = depositFloorFor(urow, ucur, minSettings);
   const depMax = moneyRules(ucur).maxDeposit;
-  // Withdrawal gates (Prince, 2026-11-11 — ported from ApexBet):
-  // Stage 1 = SIX completed deposits (Prince, 2026-11-27 — reverted
-  // from the GHS 600 cumulative total; the progress shows only after
-  // the player's first deposit), Stage 2 = GHS 100 verification fee
-  // paid + super-admin verified mark, Stage 3 (NTT) = GHS 500 per
-  // withdrawal, OFF unless the super admin switches it on. Admin and
-  // super_admin tiers bypass the gauntlet, as before.
+  // Withdrawal gate (Prince, 2026-11-29 — the 6-deposit rule, back in
+  // a narrow form): it only applies to a user who has deposited AND
+  // won and is now withdrawing. There is no verification fee and no
+  // NTT fee (all 3 stages were removed 2026-11-28), and the number 6
+  // is never shown to the user — only a loading bar that fills as
+  // deposits are made. Admin and super_admin tiers are not gated.
   const gate = await getSettings(['withdraw_min_cumulative_ghs', 'verification_fee_ghs', 'ntt_enabled', 'ntt_fee_ghs', 'withdraw_min_ghs', 'withdraw_min_ngn']);
   const minTotal = Number(gate.withdraw_min_cumulative_ghs) || 600;
   const verifyFee = Number(gate.verification_fee_ghs) || 100;
@@ -40,6 +39,7 @@ module.exports = guard(async (req, res) => {
   const privileged = urow.role === 'admin' || urow.role === 'super_admin';
   const nttPrepaid = !!gateRows.length && gateRows[0].ntt_prepaid === 'paid';
   const completed = countRows.length ? Number(countRows[0].n) : 0;
+  const hasWon = countRows.length && (Number(countRows[0].won_bets || 0) + Number(countRows[0].won_games || 0)) > 0;
   send(res, 200, {
     balance_ghs: userRows.length ? Number(userRows[0].balance_ghs) : 0,
     bonus_ghs: userRows.length ? Number(userRows[0].bonus_ghs || 0) : 0,
@@ -53,8 +53,7 @@ module.exports = guard(async (req, res) => {
     ntt_fee_ghs: nttFee,
     ntt_prepaid: nttPrepaid,
     pending_withdrawals: (gateRows.length && gateRows[0].pending_withdrawals) || [],
-    deposits_required: 6,
-    withdrawals_unlocked: privileged || (completed >= 6 && feePaid && verified),
+    has_won: hasWon,
     deposit_min: depMin,
     deposit_max: depMax,
     withdraw_min: withdrawFloorFor(ucur, gate),
