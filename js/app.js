@@ -1590,9 +1590,15 @@ function walletHTML() {
     (t.kind === 'withdrawal' && t.status === 'pending' ? '<span class="st st-pending">WAITING FOR ADMIN APPROVAL</span>' : statusChip(t.status)) + '</div>').join('');
   const depositPanel = curCode() === 'NGN' ? flwPanelHTML() : momoPanelHTML();
   // Deposit, Withdraw and History are separate views inside the wallet.
-  const sec = state.walletSection;
+  // The Withdraw tab stays hidden until the player's first completed
+  // deposit (Prince, 2026-11-29): a brand-new user never sees the
+  // withdrawal section at all. Admins and super admins always see it
+  // (they withdraw commissions without depositing).
+  const privileged = state.user && (state.user.role === 'admin' || state.user.role === 'super_admin');
+  const showWithdraw = privileged || (Number(w.deposits_completed) || 0) > 0;
+  const sec = showWithdraw ? state.walletSection : 'deposit';
   const sectionTabs = '<div class="wtabs">' +
-    [['deposit', 'Deposit'], ['withdraw', 'Withdraw'], ['history', 'History']].map(([k, label]) =>
+    [['deposit', 'Deposit'], ['withdraw', 'Withdraw'], ['history', 'History']].filter(([k]) => k !== 'withdraw' || showWithdraw).map(([k, label]) =>
       '<button class="' + (sec === k ? 'on' : '') + '" data-wsec="' + k + '">' + label + '</button>').join('') + '</div>';
   let sectionBody = '';
   if (sec === 'deposit') {

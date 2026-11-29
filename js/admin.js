@@ -286,7 +286,7 @@ function referralCardHTML() {
 function queueHTML(compact) {
   const rows = state.queue.map(q =>
     '<div class="txrow"><div><b>' + esc(q.kind) + ' · ' + esc(q.phone) + '</b>' +
-    '<div class="muted">' + fmtDate(q.created_at) + ' · ' + esc(q.method || '') + (q.external_ref ? ' · Ref ' + esc(q.external_ref) : '') + (q.kind === 'withdrawal' && q.ntt_status ? ' · NTT: ' + esc(q.ntt_status) : '') +
+    '<div class="muted">' + fmtDate(q.created_at) + ' · ' + esc(q.method || '') + (q.external_ref ? ' · Ref ' + esc(q.external_ref) : '') +
     (q.payout_meta ? '<br>Pay to: ' + esc(q.payout_meta.account_name || '') + ' · ' + esc(q.payout_meta.bank_name || '') + ' ' + esc(q.payout_meta.account_number || '') : '') + '</div></div>' +
     '<div>' + moneyC(q.amount_ghs, q.phone) + '</div>' +
     '<span>' + (q.has_proof ? '<button class="btn ghost sm" data-proof="' + q.id + '">Screenshot</button> ' : '') +
@@ -403,12 +403,11 @@ function matchesHTML() {
 }
 function usersHTML() {
   const rows = state.users.map(u => {
-    const kycBtns = (superTools() && u.role === 'player')
-      ? ((u.kyc_fee_status === 'pending' && !u.kyc_fee_paid ? ' <button class="btn ghost sm" data-fee-proof="' + u.id + '" data-kind="verification">View fee proof</button> <button class="btn ghost sm" data-kyc="' + u.id + '" data-kyc-action="approve_fee">Approve fee</button>' : '') +
-         (u.kyc_fee_paid && !u.kyc_verified ? ' <button class="btn gold sm" data-kyc="' + u.id + '" data-kyc-action="verify">Mark verified</button>' : '') +
-         (u.kyc_verified ? ' <button class="btn ghost sm" data-kyc="' + u.id + '" data-kyc-action="unverify">Unverify</button>' : '') +
-         (u.ntt_fee_status === 'pending' ? ' <button class="btn ghost sm" data-fee-proof="' + u.id + '" data-kind="activation">View NTT proof</button> <button class="btn gold sm" data-kyc="' + u.id + '" data-kyc-action="approve_ntt">Approve NTT</button>' : ''))
-      : '';
+    // Fee / verification / NTT buttons REMOVED (Prince, 2026-11-29 —
+    // all fees gone): the old pending manual proofs stay in the
+    // database for the refund decision, but there is nothing to
+    // approve any more — no fee unlocks anything.
+    const kycBtns = '';
     return '<div class="txrow"><div><b>' + esc(u.phone) + '</b>' +
     '<div class="muted">' + esc(u.display_name || '') + ' · joined ' + fmtDate(u.created_at) + ' · ' + u.deposits_completed + ' deposits · ' + u.bets_count + ' bets' + (u.inviter_phone ? ' · invited by ' + esc(u.inviter_phone) : '') + '</div></div>' +
     '<div>' + money(u.balance_ghs) + '</div>' + chip(u.status) +
