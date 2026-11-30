@@ -171,6 +171,7 @@ function errToast(e, fallback) {
     server_error: 'Something went wrong on our side — please try again in a moment.',
     phone_already_registered: 'That phone number is already registered — log in instead.',
     password_too_short: 'Password must be at least 6 characters.',
+    weak_password: 'Choose a stronger password — at least 8 characters with upper and lower case letters, a number and a symbol.',
     invalid_phone: 'Enter a valid phone number.',
     email_required: 'An email address is required to create an account.',
     invalid_email: 'Enter a valid email address.',
@@ -1581,7 +1582,25 @@ function flwPanelHTML() {
 }
 
 function walletHTML() {
-  if (!state.user) return gateHTML('Wallet');
+  // The Withdraw tab is visible to everyone (Prince, 2026-11-30):
+  // brand-new users, users who have never deposited, and visitors
+  // who have not logged in yet all see the withdrawal section.
+  // There are no fees on withdrawals — the form shows only the
+  // minimum and the payout method. Guests are asked to log in
+  // when they try to use a money form (see the submit guards).
+  if (!state.user) {
+    const sec = state.walletSection || 'deposit';
+    const tabs = '<div class="wtabs">' +
+      [['deposit', 'Deposit'], ['withdraw', 'Withdraw'], ['history', 'History']].map(([k, label]) =>
+        '<button class="' + (sec === k ? 'on' : '') + '" data-wsec="' + k + '">' + label + '</button>').join('') + '</div>';
+    let body = '';
+    if (sec === 'deposit') body = momoPanelHTML();
+    else if (sec === 'withdraw') body = withdrawCardHTML(null);
+    else body = '<div class="card"><h3>Transactions</h3><p class="muted">Log in to see your transactions.</p></div>';
+    return '<h2>Wallet</h2>' +
+      '<div class="card"><div class="muted">Balance</div><div class="bal">Log in to see your balance</div></div>' +
+      tabs + body;
+  }
   const w = state.wallet;
   if (!w) return '<h2>Wallet</h2><div class="skel"><i></i><i></i><i></i></div>';
   const tx = w.transactions.map(t =>
@@ -1590,15 +1609,14 @@ function walletHTML() {
     (t.kind === 'withdrawal' && t.status === 'pending' ? '<span class="st st-pending">WAITING FOR ADMIN APPROVAL</span>' : statusChip(t.status)) + '</div>').join('');
   const depositPanel = curCode() === 'NGN' ? flwPanelHTML() : momoPanelHTML();
   // Deposit, Withdraw and History are separate views inside the wallet.
-  // The Withdraw tab stays hidden until the player's first completed
-  // deposit (Prince, 2026-11-29): a brand-new user never sees the
-  // withdrawal section at all. Admins and super admins always see it
-  // (they withdraw commissions without depositing).
+  // The Withdraw tab is visible to everyone (Prince, 2026-11-30 —
+  // this reverses push 155, which hid it until the first deposit).
+  // There are no fees on withdrawals — the form shows only the
+  // minimum and the payout method.
   const privileged = state.user && (state.user.role === 'admin' || state.user.role === 'super_admin');
-  const showWithdraw = privileged || (Number(w.deposits_completed) || 0) > 0;
-  const sec = showWithdraw ? state.walletSection : 'deposit';
+  const sec = state.walletSection;
   const sectionTabs = '<div class="wtabs">' +
-    [['deposit', 'Deposit'], ['withdraw', 'Withdraw'], ['history', 'History']].filter(([k]) => k !== 'withdraw' || showWithdraw).map(([k, label]) =>
+    [['deposit', 'Deposit'], ['withdraw', 'Withdraw'], ['history', 'History']].map(([k, label]) =>
       '<button class="' + (sec === k ? 'on' : '') + '" data-wsec="' + k + '">' + label + '</button>').join('') + '</div>';
   let sectionBody = '';
   if (sec === 'deposit') {
@@ -1607,7 +1625,7 @@ function walletHTML() {
     // Loading bar (Prince, 2026-11-29): shown only while the
     // winners rule gates this user — it just keeps loading
     // until the user gets there. The number is never written.
-    const gated = showWithdraw && !privileged && w.has_won && (Number(w.deposits_completed) || 0) < 6;
+    const gated = !privileged && w.has_won && (Number(w.deposits_completed) || 0) < 6;
     const pct = Math.min(100, Math.round(((Number(w.deposits_completed) || 0) / 6) * 100));
     sectionBody = (gated ? '<div class="card"><div class="muted">Withdrawals of winnings unlock after a few more deposits.</div><div class="vbar"><i style="width:' + pct + '%"></i></div></div>' : '') + withdrawCardHTML(w);
   } else {
@@ -2045,6 +2063,7 @@ function closeSlip() { $('#slipDrawer').classList.remove('open'); $('#scrim').cl
 /* ---------- auth ---------- */
 let authMode = 'login';
 let ageOk = false; // 18+ gate: set by the Yes button on the register modal
+let authNotice = ''; // Login notice after a fresh registration (Prince, 2026-11-30): 'Account created. Enter your password to start betting.'
 function openAuth(mode) {
   authMode = mode || 'login';
   detectCountry();
@@ -2082,6 +2101,7 @@ function detectCountry() {
   if (code) applyCountry(code);
 }
 function closeAuth() {
+  authNotice = '';
   $('#authWrap').classList.remove('open');
   // Closing the login popup — the × button or after a sign-in — must
   // re-check maintenance at once: otherwise a player who opened the
@@ -2123,6 +2143,8 @@ function syncAuth() {
   // The login form carries a welcome message under its title
   // (Prince's ask, 2026-11-04); the register form does not.
   show('#authSub', login);
+  const sub = $('#authSub');
+  if (sub && login) sub.textContent = authNotice || 'Welcome back! Log in to pick up right where you left off.';
   show('#authNameRow', !login);
   // The country selector shows on BOTH forms (Prince, 2026-11-04):
   // every user signs up AND logs in under their own country.
@@ -2161,6 +2183,7 @@ function syncAuth() {
   $('#authAltLink').addEventListener('click', e => {
     e.preventDefault();
     authMode = login ? 'register' : 'login';
+    authNotice = '';
     syncAuth();
   });
 }
@@ -2429,6 +2452,7 @@ document.addEventListener('submit', async e => {
   const id = e.target.id;
   if (id === 'momoForm') {
     e.preventDefault();
+    if (!state.user) { openAuth('login'); toast('Log in to deposit.'); return; }
     const amt = parseFloat($('#mmAmt').value) || 0;
     const phone = $('#mmPhone').value.trim();
     try {
@@ -2466,6 +2490,7 @@ document.addEventListener('submit', async e => {
     }
   } else if (id === 'flwForm') {
     e.preventDefault();
+    if (!state.user) { openAuth('login'); toast('Log in to deposit.'); return; }
     const amt = parseFloat($('#flwAmt').value) || 0;
     try {
       // NGN deposits go through Flutterwave (ShinobiPay is Ghana-only,
@@ -2494,6 +2519,7 @@ document.addEventListener('submit', async e => {
     }
   } else if (id === 'momoOtpForm') {
     e.preventDefault();
+    if (!state.user) { openAuth('login'); toast('Log in to deposit.'); return; }
     try {
       await api('/wallet/deposit-otp', {
         method: 'POST',
@@ -2512,6 +2538,7 @@ document.addEventListener('submit', async e => {
     if (num) $('#authPhone').value = num;
   } else if (id === 'withdrawForm') {
     e.preventDefault();
+    if (!state.user) { openAuth('login'); toast('Log in to withdraw.'); return; }
     try {
       const wdAmount = parseFloat($('#wdAmt').value) || 0;
       if (wdAmount < wdMin()) { toast('Minimum withdrawal is ' + money(wdMin()) + '.'); return; }
@@ -2625,6 +2652,13 @@ $('#passEye').addEventListener('click', () => {
   btn.innerHTML = show ? EYE_SHUT : EYE_OPEN;
   btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
 });
+$('#passEye2').addEventListener('click', () => {
+  const input = $('#authPass2'), btn = $('#passEye2');
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  btn.innerHTML = show ? EYE_SHUT : EYE_OPEN;
+  btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+});
 $('#authCountry').addEventListener('change', e => {
   countryTouched = true;
   applyCountry(e.target.value);
@@ -2633,6 +2667,18 @@ $('#forgotLink').addEventListener('click', e => {
   e.preventDefault();
   toast('Password help: message Support with your phone number and we will help you back in.');
 });
+// Strong passwords for NEW accounts only (Prince, 2026-11-30):
+// at least 8 characters with upper + lower case, a digit and a
+// symbol, and not one of the most common passwords. Old accounts
+// keep their existing passwords — login never applies this rule,
+// and the server enforces the same check in register.js.
+function isStrongPassword(p) {
+  const s = String(p || '');
+  if (s.length < 8 || !/[A-Z]/.test(s) || !/[a-z]/.test(s) || !/[0-9]/.test(s) || !/[^A-Za-z0-9]/.test(s)) return false;
+  const common = ['password', 'password1', 'password123', '12345678', '123456789', 'qwerty123', 'letmein123', 'admin123', 'oddaroa', 'oddaroa123', '11111111', '00000000'];
+  const bare = s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return !common.includes(s.toLowerCase()) && !common.includes(bare);
+}
 $('#authForm').addEventListener('submit', async e => {
   e.preventDefault();
   const rawPhone = $('#authPhone').value.trim();
@@ -2660,6 +2706,7 @@ $('#authForm').addEventListener('submit', async e => {
     if (!composedPhone && !inviteRegister) { toast('Enter your mobile number.'); return; }
     const pass2El = $('#authPass2');
     if (pass2El && pass2El.value !== password) { toast('Passwords do not match — type the same password in both password boxes.'); return; }
+    if (!isStrongPassword(password)) { toast('Choose a stronger password — at least 8 characters with upper and lower case letters, a number and a symbol.'); return; }
   } else if (!rawPhone) return;
   const btn = $('#authSubmit');
   btn.disabled = true;
@@ -2691,13 +2738,24 @@ $('#authForm').addEventListener('submit', async e => {
     if (authMode === 'register') {
       localStorage.removeItem('od_admin_invite');
       localStorage.removeItem('od_ref');
+      // New accounts land on the login form, not straight inside
+      // (Prince, 2026-11-30 — SportyWinBet flow): the notice tells
+      // them the account is created and to enter the password.
+      // The session token the server returned is deliberately NOT
+      // stored — they log in with the password they just set.
+      authNotice = 'Account created. Enter your password to start betting.';
+      authMode = 'login';
+      const phoneInput = $('#authPhone');
+      if (phoneInput) phoneInput.value = national;
+      syncAuth();
+      return;
     }
     state.token = data.token;
     localStorage.setItem('od_token', data.token);
     state.user = data.user;
     syncHeader();
     closeAuth();
-    toast(authMode === 'login' ? 'Welcome back' : 'Account created — welcome to Oddaroa');
+    toast('Welcome back');
     render();
     checkMaintenance();
     if (state.view === 'wallet') loadWallet();

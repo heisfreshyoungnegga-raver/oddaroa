@@ -26,7 +26,16 @@ module.exports = guard(async (req, res) => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return send(res, 400, { error: 'invalid_email' });
   const hasPhone = /^\+?\d{9,15}$/.test(cleanPhone);
   if (cleanPhone && !hasPhone) return send(res, 400, { error: 'invalid_phone' });
-  if (!password || String(password).length < 6) return send(res, 400, { error: 'password_too_short' });
+  // Strong passwords for NEW accounts only (Prince, 2026-11-30):
+  // at least 8 characters with upper + lower case, a digit and a
+  // symbol, and not one of the most common passwords. Old accounts
+  // keep their existing passwords — login never applies this rule.
+  const pw = String(password || '');
+  const commonPw = ['password', 'password1', 'password123', '12345678', '123456789', 'qwerty123', 'letmein123', 'admin123', 'oddaroa', 'oddaroa123', '11111111', '00000000'];
+  const barePw = pw.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const strongPw = pw.length >= 8 && /[A-Z]/.test(pw) && /[a-z]/.test(pw) && /[0-9]/.test(pw) && /[^A-Za-z0-9]/.test(pw)
+    && !commonPw.includes(pw.toLowerCase()) && !commonPw.includes(barePw);
+  if (!strongPw) return send(res, 400, { error: 'weak_password', detail: 'Choose a stronger password — at least 8 characters with upper and lower case letters, a number and a symbol.' });
   if (hasPhone) {
     const existing = await sql('select id from users where phone = $1', [cleanPhone]);
     if (existing.length) return send(res, 409, { error: 'phone_already_registered' });
