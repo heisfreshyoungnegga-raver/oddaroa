@@ -1427,7 +1427,7 @@ function syncMomoFee() {
   if (!line) return;
   const amt = parseFloat(($('#mmAmt') || {}).value) || 0;
   line.textContent = amt > 0
-    ? 'You will pay exactly GHS ' + amt.toFixed(2) + ' — no extra fee. Your wallet is credited exactly GHS ' + amt.toFixed(2) + '.'
+    ? 'Your wallet is credited exactly GHS ' + amt.toFixed(2) + '. The payment provider may add a small service fee on top.'
     : '';
 }
 let momoTimer = null;
