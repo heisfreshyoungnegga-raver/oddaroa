@@ -7,20 +7,12 @@ const { sql, readBody, send, guard, requireAuth, shinobiConfig, shinobiFetch, ma
 // shared settleAttempt in _lib.js, driven by the webhook first and by
 // the deposit-status reconciler as the safety net.
 // Amounts: the API speaks integer pesewas. The customer is charged the
-// requested amount + 2.5% by ShinobiPay; the wallet is later credited
+// requested amount + 2% by ShinobiPay (PROVEN live 2026-11-30: GHS 300
+// charged 306.00, GHS 500 charged 510.00); the wallet is later credited
 // exactly the requested amount.
-// Nigerian network detection by prefix (MTN/Airtel/Glo/9mobile).
-// The network strings are the best-guess ShinobiPay enum for Nigeria —
-// the first live NGN intent is the proof they are accepted.
-function detectNetworkNG(localPhone) {
-  const p = String(localPhone || '').slice(0, 4);
-  if (['0803', '0806', '0703', '0706', '0810', '0813', '0814', '0816', '0903', '0906', '0913', '0916'].includes(p)) return 'MTN';
-  if (['0802', '0808', '0701', '0708', '0812', '0902', '0904', '0907', '0912'].includes(p)) return 'AIRTEL';
-  if (['0805', '0807', '0705', '0811', '0815', '0905', '0915'].includes(p)) return 'GLO';
-  if (['0809', '0817', '0818', '0909', '0908'].includes(p)) return '9MOBILE';
-  return null;
-}
-
+// GHS ONLY — ShinobiPay is Ghana-only (Prince, 2026-11-30). Nigerian
+// deposits go through Flutterwave (deposit-flutterwave.js); this handler
+// rejects anything that is not a Ghana deposit.
 module.exports = guard(async (req, res) => {
   if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
   const auth = requireAuth(req, res);
@@ -29,47 +21,28 @@ module.exports = guard(async (req, res) => {
   if (maint) return send(res, 503, { error: 'maintenance_mode', detail: maint });
   if (!shinobiConfig().secretKey) return send(res, 503, { error: 'provider_not_configured' });
   await ensureAdminTables();
-  const settings = await getSettings(['gateway_enabled', 'deposit_min_ghs', 'deposit_min_ngn']);
+  const settings = await getSettings(['gateway_enabled', 'deposit_min_ghs']);
   if (settings.gateway_enabled === '0') return send(res, 503, { error: 'gateway_disabled', detail: 'Instant deposits are switched off right now. Please try again shortly.' });
 
-  // Currency: GHS (MoMo, default) or NGN (Nigerian MoMo) — Prince,
-  // 2026-11-30: ShinobiPay for BOTH currencies, no other gateway.
-  // NGN support on ShinobiPay is UNPROVEN (no public docs; the API key
-  // never leaves Vercel) — the first live NGN intent is the proof.
-  // Amounts are integer minor units: pesewas (GHS) / kobo (NGN). The
-  // attempt row keeps the raw deposit-currency amount in amount_ghs
-  // (the established Flutterwave convention) with currency set, so
-  // settleAttempt converts NGN to cedis at the fx rate on credit.
   const body = await readBody(req);
-  const cur = String(body.currency || '').toUpperCase() === 'NGN' ? 'NGN' : 'GHS';
-  const amount = Number(cur === 'NGN' ? (body.amount_ngn ?? body.amount_ghs) : body.amount_ghs);
+  const cur = 'GHS';
+  const amount = Number(body.amount_ghs);
   const rules = moneyRules(cur);
   const floor = depositFloorFor(auth, cur, settings);
   if (!(amount >= floor) || amount > rules.maxDeposit) return send(res, 400, { error: 'invalid_amount', detail: 'Enter an amount between ' + rules.symbol + floor.toLocaleString('en-GB') + ' and ' + rules.symbol + rules.maxDeposit.toLocaleString('en-GB') + '.' });
   const amountMinor = Math.round(amount * 100);
-  if (Math.abs(amount * 100 - amountMinor) > 0.001) return send(res, 400, { error: 'invalid_amount', detail: cur === 'NGN' ? 'Amount must be in whole kobo.' : 'Amount must be in whole pesewas.' });
+  if (Math.abs(amount * 100 - amountMinor) > 0.001) return send(res, 400, { error: 'invalid_amount', detail: 'Amount must be in whole pesewas.' });
 
   const { phone, network } = body;
   // Normalise the phone to international form for the API, and keep
   // the local form for prefix-based network detection.
   const digits = String(phone || '').replace(/[\s+]/g, '');
-  let local, intl;
-  if (cur === 'NGN') {
-    local = digits.startsWith('234') ? '0' + digits.slice(3) : digits;
-    if (!/^0\d{10}$/.test(local)) return send(res, 400, { error: 'invalid_phone', detail: 'Enter a valid Nigerian phone number.' });
-    intl = '234' + local.slice(1);
-  } else {
-    local = digits.startsWith('233') ? '0' + digits.slice(3) : digits;
-    if (!/^0\d{9}$/.test(local)) return send(res, 400, { error: 'invalid_phone', detail: 'Enter a valid Ghana phone number.' });
-    intl = '233' + local.slice(1);
-  }
+  const local = digits.startsWith('233') ? '0' + digits.slice(3) : digits;
+  if (!/^0\d{9}$/.test(local)) return send(res, 400, { error: 'invalid_phone', detail: 'Enter a valid Ghana phone number.' });
+  const intl = '233' + local.slice(1);
 
   let net = String(network || '').toUpperCase();
-  if (cur === 'NGN') {
-    if (!['MTN', 'AIRTEL', 'GLO', '9MOBILE'].includes(net)) net = detectNetworkNG(local) || '';
-  } else {
-    if (!['MTN', 'TELECEL', 'AIRTELTIGO'].includes(net)) net = detectNetwork(local) || '';
-  }
+  if (!['MTN', 'TELECEL', 'AIRTELTIGO'].includes(net)) net = detectNetwork(local) || '';
   if (!net) return send(res, 400, { error: 'invalid_network', detail: 'Pick the network for that number.' });
 
   await ensurePaymentTables();
@@ -133,15 +106,14 @@ module.exports = guard(async (req, res) => {
       `update payment_attempts set intent_id = $2, client_secret = $3, status = $4 where id = $1`,
       [attemptId, d.id, d.client_secret || null, mapIntentStatus(d.status)]
     );
-    const chargedTotal = typeof d.amount === 'number' ? d.amount / 100 : amountMinor / 100 * 1.025;
+    const chargedTotal = typeof d.amount === 'number' ? d.amount / 100 : amountMinor / 100 * 1.02;
     return send(res, 201, {
       reference,
       status: mapIntentStatus(d.status),
       next_action: d.next_action || { type: 'await_prompt' },
       currency: cur,
-      ...(cur === 'NGN'
-        ? { charged_total_ngn: chargedTotal, credit_ngn: amountMinor / 100 }
-        : { charged_total_ghs: chargedTotal, credit_ghs: amountMinor / 100 })
+      charged_total_ghs: chargedTotal,
+      credit_ghs: amountMinor / 100
     });
   }
 
@@ -152,7 +124,7 @@ module.exports = guard(async (req, res) => {
       `update payment_attempts set intent_id = $2, client_secret = $3, status = 'awaiting' where id = $1`,
       [attemptId, d.intent_id, d.client_secret || null]
     );
-    return send(res, 200, { reference, status: 'awaiting', resumed: true, next_action: { type: 'await_prompt' }, currency: cur, ...(cur === 'NGN' ? { credit_ngn: amountMinor / 100 } : { credit_ghs: amountMinor / 100 }) });
+    return send(res, 200, { reference, status: 'awaiting', resumed: true, next_action: { type: 'await_prompt' }, currency: cur, credit_ghs: amountMinor / 100 });
   }
 
   const code = (d.error && d.error.code) || 'payment_failed';
