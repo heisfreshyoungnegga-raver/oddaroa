@@ -2090,6 +2090,14 @@ function closeAuth() {
   // down (Prince, 2026-11-13).
   checkMaintenance();
 }
+// The referral code from an admin's link: storage first, the URL
+// itself as fallback. Live check 2026-11-30 found the stored code
+// was not applied in the browser, so the address bar is read
+// directly too — the code in the link is the source of truth.
+function refFromLink() {
+  try { const s = localStorage.getItem('od_ref'); if (s) return s; } catch (e) {}
+  try { return new URLSearchParams(location.search).get('ref') || ''; } catch (e) { return ''; }
+}
 function syncAuth() {
   // Form layout follows Prince's reference designs (2026-11-04):
   // Register = full name, country, mobile (with dial-prefix box),
@@ -2129,7 +2137,7 @@ function syncAuth() {
   // With no link, the field stays a normal optional input.
   const refInput = $('#authRef'), refNote = $('#authRefNote');
   if (refInput) {
-    const linked = !login && localStorage.getItem('od_ref');
+    const linked = !login && refFromLink();
     if (linked) {
       refInput.value = linked;
       refInput.readOnly = true;
@@ -2666,8 +2674,9 @@ $('#authForm').addEventListener('submit', async e => {
       if (nameEl && nameEl.value.trim()) body.display_name = nameEl.value.trim();
       const refField = $('#authRef').value.trim().toUpperCase();
       // A linked code wins over the field — the lock is real, not
-      // just a readonly attribute (Prince, 2026-11-05).
-      const ref = localStorage.getItem('od_ref') || refField;
+      // just a readonly attribute (Prince, 2026-11-05). The URL is
+      // the fallback source (live check 2026-11-30).
+      const ref = refFromLink() || refField;
       const inv = localStorage.getItem('od_admin_invite');
       if (ref) body.ref = ref;
       if (inv) body.admin_invite = inv;
@@ -2811,8 +2820,11 @@ setInterval(() => {
 // Invite links land here first: remember the attribution / invite
 // token, then let registration pick it up.
 const urlParams = new URLSearchParams(location.search);
-if (urlParams.get('ref')) localStorage.setItem('od_ref', urlParams.get('ref'));
-if (urlParams.get('admin_invite')) localStorage.setItem('od_admin_invite', urlParams.get('admin_invite'));
+// Guarded: a storage failure here used to kill the rest of the
+// script, including the register auto-open below (live check
+// 2026-11-30: the referral code was not applied on the live site).
+try { if (urlParams.get('ref')) localStorage.setItem('od_ref', urlParams.get('ref')); } catch (e) {}
+try { if (urlParams.get('admin_invite')) localStorage.setItem('od_admin_invite', urlParams.get('admin_invite')); } catch (e) {}
 // Returning from the Flutterwave checkout: pick the attempt back up
 // and let the Flutterwave reconciler poll settle it. Flutterwave
 // appends status, tx_ref and transaction_id to the redirect URL.
