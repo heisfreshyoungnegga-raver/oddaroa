@@ -1426,8 +1426,11 @@ function syncMomoFee() {
   const line = $('#mmFeeLine');
   if (!line) return;
   const amt = parseFloat(($('#mmAmt') || {}).value) || 0;
+  // ShinobiPay charges the requested amount + 2.5% (Prince, 2026-11-30:
+  // ShinobiPay only). Show the exact total the phone prompt will ask for.
+  const total = Math.round(amt * 1.025 * 100) / 100;
   line.textContent = amt > 0
-    ? 'Your wallet is credited exactly GHS ' + amt.toFixed(2) + '. The payment provider may add a small service fee on top.'
+    ? 'Approve GHS ' + total.toFixed(2) + ' on your phone (includes a 2.5% provider fee). Your wallet is credited exactly GHS ' + amt.toFixed(2) + '.'
     : '';
 }
 let momoTimer = null;
@@ -1461,7 +1464,7 @@ function momoPanelHTML() {
   }
   if (m && m.phase === 'wait') {
     return '<div class="card"><h3>Complete your payment</h3>' +
-      '<p>Finish the payment of <b>' + money(m.amount) + '</b> on the secure checkout page. Your wallet is credited automatically once it lands — do not pay twice.</p>' +
+      '<p>Approve the prompt on your phone — <b>' + money(m.charged_total || m.amount) + '</b> will be charged. Your wallet is credited ' + money(m.amount) + ' automatically once it lands — do not pay twice.</p>' +
       '<p class="muted">Waiting for confirmation… your balance updates automatically once the payment lands.</p>' +
       '<button class="btn" data-momo-cancel>Cancel</button></div>';
   }
@@ -1491,10 +1494,10 @@ function momoPanelHTML() {
     '<label>Network <select id="mmNet"><option value="MTN">MTN Mobile Money</option><option value="TELECEL">Telecel Cash</option><option value="AIRTELTIGO">AT Money</option></select></label>' +
     '<p class="muted" id="mmFeeLine"></p>' +
     '<button class="btn gold big" type="submit">Continue to Payment</button></form>' +
-    '<p class="muted">Minimum deposit is GHS ' + floor.toLocaleString('en-GB') + '. You will be taken to a secure page to approve the payment with your MoMo PIN — your wallet is credited automatically.</p></div>';
+    '<p class="muted">Minimum deposit is GHS ' + floor.toLocaleString('en-GB') + '. A prompt will be sent to your phone — approve it with your MoMo PIN. Your wallet is credited automatically.</p></div>';
 }
 
-/* ----- Instant NGN deposit (Flutterwave hosted checkout, restored 2026-11-26; OpusTack's live NGN checkout is MoMo-only, no card) ----- */
+/* ----- Instant NGN deposit (ShinobiPay MoMo — Prince, 2026-11-30: ShinobiPay for BOTH currencies) ----- */
 let flwTimer = null;
 function stopFlwPoll() { if (flwTimer) { clearInterval(flwTimer); flwTimer = null; } }
 function startFlwPoll() {
@@ -1504,8 +1507,9 @@ function startFlwPoll() {
     tries++;
     if (!state.flw || state.flw.phase !== 'wait' || tries > 45) { stopFlwPoll(); return; }
     try {
-      const d = await api('/wallet/deposit-flw-status?reference=' + encodeURIComponent(state.flw.reference) +
-        (state.flw.transactionId ? '&transaction_id=' + encodeURIComponent(state.flw.transactionId) : ''));
+      // ShinobiPay reconciler (same as the GHS MoMo poll): asks the
+      // provider for the intent's live state and settles on success.
+      const d = await api('/wallet/deposit-status?reference=' + encodeURIComponent(state.flw.reference));
       if (d.status === 'succeeded') {
         stopFlwPoll();
         state.flw = null;
@@ -1554,13 +1558,20 @@ function startOpuPoll(kind) {
 function flwPanelHTML() {
   const f = state.flw;
   if (state.flwOff) {
-    return '<div class="card"><h3>Flutterwave</h3>' +
-      '<p class="muted">Instant deposits are being switched on. Please check back shortly.</p></div>';
+    return '<div class="card"><h3>Mobile Money</h3>' +
+      '<p class="muted">Instant mobile money deposits are being switched on. Please check back shortly.</p></div>';
   }
   if (f && f.phase === 'wait') {
     return '<div class="card"><h3>Complete your payment</h3>' +
-      '<p>Finish the payment of <b>' + money(f.amount) + '</b> on Flutterwave\'s secure page. Your wallet is credited automatically once it lands — do not pay twice.</p>' +
+      '<p>Approve the prompt on your phone — <b>₦' + Number(f.charged_total || f.amount).toLocaleString('en-GB') + '</b> will be charged. Your wallet is credited the cedi equivalent automatically once it lands — do not pay twice.</p>' +
       '<p class="muted">Waiting for confirmation…</p>' +
+      '<button class="btn" data-flw-cancel>Cancel</button></div>';
+  }
+  if (f && f.phase === 'otp') {
+    return '<div class="card"><h3>Enter the code</h3>' +
+      '<p class="muted">Your network sent a one-time code for the deposit of <b>₦' + Number(f.amount).toLocaleString('en-GB') + '</b>. Enter it to finish.</p>' +
+      '<form id="flwOtpForm" class="stack"><label>One-time code <input type="text" id="flwOtp" inputmode="numeric" autocomplete="one-time-code" required></label>' +
+      '<button class="btn gold big" type="submit">Confirm Code</button></form>' +
       '<button class="btn" data-flw-cancel>Cancel</button></div>';
   }
   if (f && f.phase === 'failed') {
@@ -1568,16 +1579,40 @@ function flwPanelHTML() {
       '<p class="lock-note">' + esc(f.message || 'The payment did not go through. Nothing was charged.') + '</p>' +
       '<button class="btn gold" data-flw-reset>Try Again</button></div>';
   }
+  const phone = state.user ? state.user.phone : '';
   const flwAdminTier = state.user && (state.user.role === 'admin' || state.user.role === 'super_admin');
   const flwFloor = flwAdminTier ? 10 : depFloor();
   const presets = flwAdminTier ? [10, 100, 1000, 10000, 30000] : [flwFloor, 30000, 50000, 100000, 250000, 500000].filter((v, i, a) => v >= flwFloor && a.indexOf(v) === i);
-  return '<div class="card"><h3>Flutterwave</h3>' +
+  return '<div class="card"><h3>Mobile Money</h3>' +
     '<form id="flwForm" class="stack">' +
     '<div class="amtrow">' + presets.map(a =>
       '<button type="button" class="amtchip' + (a === presets[0] ? ' on' : '') + '" data-amt="' + a + '">₦' + a.toLocaleString('en-GB') + '</button>').join('') + '</div>' +
     '<label>Amount (₦) <input type="number" id="flwAmt" min="' + flwFloor + '" max="2000000" step="0.01" value="' + flwFloor + '" required></label>' +
-    '<button class="btn gold big" type="submit">Deposit with Flutterwave</button></form>' +
-    '<p class="muted">Pay by card, bank transfer or USSD on Flutterwave\'s secure page. Minimum deposit is ₦' + flwFloor.toLocaleString('en-GB') + '. Your wallet is credited automatically once the payment lands.</p></div>';
+    '<label>MoMo number <input type="tel" id="flwPhone" value="' + esc(phone) + '" required></label>' +
+    '<label>Network <select id="flwNet"><option value="MTN">MTN</option><option value="AIRTEL">Airtel</option><option value="GLO">Glo</option><option value="9MOBILE">9mobile</option></select></label>' +
+    '<p class="muted" id="flwFeeLine"></p>' +
+    '<button class="btn gold big" type="submit">Continue to Payment</button></form>' +
+    '<p class="muted">A prompt will be sent to your phone — approve it with your MoMo PIN. Minimum deposit is ₦' + flwFloor.toLocaleString('en-GB') + '. Your wallet is credited the cedi equivalent automatically.</p></div>';
+}
+function syncFlwFee() {
+  const line = $('#flwFeeLine');
+  if (!line) return;
+  const amt = parseFloat(($('#flwAmt') || {}).value) || 0;
+  // ShinobiPay charges the requested amount + 2.5%.
+  const total = Math.round(amt * 1.025 * 100) / 100;
+  line.textContent = amt > 0
+    ? 'Approve ₦' + total.toLocaleString('en-GB') + ' on your phone (includes a 2.5% provider fee). Your wallet is credited the cedi equivalent of ₦' + amt.toLocaleString('en-GB') + '.'
+    : '';
+}
+function detectNetworkNGJS(raw) {
+  const digits = String(raw || '').replace(/[\s+]/g, '');
+  const local = digits.startsWith('234') ? '0' + digits.slice(3) : digits;
+  const p = local.slice(0, 4);
+  if (['0803', '0806', '0703', '0706', '0810', '0813', '0814', '0816', '0903', '0906', '0913', '0916'].includes(p)) return 'MTN';
+  if (['0802', '0808', '0701', '0708', '0812', '0902', '0904', '0907', '0912'].includes(p)) return 'AIRTEL';
+  if (['0805', '0807', '0705', '0811', '0815', '0905', '0915'].includes(p)) return 'GLO';
+  if (['0809', '0817', '0818', '0909', '0908'].includes(p)) return '9MOBILE';
+  return null;
 }
 
 function walletHTML() {
@@ -2326,7 +2361,7 @@ document.addEventListener('click', e => {
   const amtChip = e.target.closest('[data-amt]');
   if (amtChip) {
     const inp = $('#mmAmt') || $('#flwAmt');
-    if (inp) { inp.value = amtChip.dataset.amt; syncMomoFee(); }
+    if (inp) { inp.value = amtChip.dataset.amt; syncMomoFee(); syncFlwFee(); }
     document.querySelectorAll('.amtchip').forEach(c => c.classList.toggle('on', c === amtChip));
     return;
   }
@@ -2415,6 +2450,16 @@ document.addEventListener('input', e => {
     const sel = $('#mmNet');
     if (n && sel) sel.value = n;
   }
+  if (e.target.id === 'flwAmt') {
+    syncFlwFee();
+    document.querySelectorAll('.amtchip').forEach(c =>
+      c.classList.toggle('on', Number(c.dataset.amt) === Number(e.target.value)));
+  }
+  if (e.target.id === 'flwPhone') {
+    const n = detectNetworkNGJS(e.target.value);
+    const sel = $('#flwNet');
+    if (n && sel) sel.value = n;
+  }
 });
 
 document.addEventListener('submit', async e => {
@@ -2424,19 +2469,24 @@ document.addEventListener('submit', async e => {
     const amt = parseFloat($('#mmAmt').value) || 0;
     const phone = $('#mmPhone').value.trim();
     try {
-      const d = await api('/wallet/deposit-opustack', {
+      // ShinobiPay only (Prince, 2026-11-30): direct prompt to the phone,
+      // no hosted-checkout redirect. deposit-momo returns 201 with the
+      // intent; the prompt lands on the phone and deposit-status polls it.
+      const d = await api('/wallet/deposit-momo', {
         method: 'POST',
         body: { amount_ghs: amt, phone, network: $('#mmNet').value }
       });
       if (d.status === 'unknown') {
         state.momo = { phase: 'failed', message: d.detail || 'We could not confirm the payment request. If a prompt arrives, approve it once — do not pay twice.' };
         render();
-      } else if (d.link) {
-        localStorage.setItem('od_opu_ref', d.reference);
-        localStorage.setItem('od_opu_amt', String(amt));
-        state.momo = { phase: 'wait', reference: d.reference, phone, amount: amt };
+      } else if (d.reference) {
+        if (d.next_action && d.next_action.type === 'submit_otp') {
+          state.momo = { phase: 'otp', reference: d.reference, phone, amount: amt, charged_total: d.charged_total_ghs };
+        } else {
+          state.momo = { phase: 'wait', reference: d.reference, phone, amount: amt, charged_total: d.charged_total_ghs };
+          startMomoPoll();
+        }
         render();
-        location.href = d.link;
       } else {
         state.momo = { phase: 'failed', message: 'The payment could not be started. Nothing was charged.' };
         render();
@@ -2454,18 +2504,27 @@ document.addEventListener('submit', async e => {
   } else if (id === 'flwForm') {
     e.preventDefault();
     const amt = parseFloat($('#flwAmt').value) || 0;
+    const phone = $('#flwPhone').value.trim();
     try {
-      // NGN deposits go through Flutterwave (2026-11-26): OpusTack's
-      // live NGN checkout is MoMo-only, no card — Nigerian players
-      // cannot pay on it. GHS stays on OpusTack (momoForm above).
-      const d = await api('/wallet/deposit-flutterwave', { method: 'POST', body: { amount_ghs: amt } });
-      if (d.link) {
-        localStorage.setItem('od_flw_ref', d.reference);
-        localStorage.setItem('od_flw_amt', String(amt));
-        state.flw = { phase: 'wait', reference: d.reference, amount: amt };
+      // ShinobiPay only (Prince, 2026-11-30): NGN MoMo direct prompt,
+      // same as the GHS panel. NGN support on ShinobiPay is UNPROVEN —
+      // the first live NGN intent is the proof; a provider rejection
+      // surfaces here as a failed phase, not a silent break.
+      const d = await api('/wallet/deposit-momo', {
+        method: 'POST',
+        body: { amount_ngn: amt, phone, network: $('#flwNet').value, currency: 'NGN' }
+      });
+      if (d.status === 'unknown') {
+        state.flw = { phase: 'failed', message: d.detail || 'We could not confirm the payment request. If a prompt arrives, approve it once — do not pay twice.' };
         render();
-        startFlwPoll();
-        location.href = d.link;
+      } else if (d.reference) {
+        if (d.next_action && d.next_action.type === 'submit_otp') {
+          state.flw = { phase: 'otp', reference: d.reference, phone, amount: amt, charged_total: d.charged_total_ngn };
+        } else {
+          state.flw = { phase: 'wait', reference: d.reference, phone, amount: amt, charged_total: d.charged_total_ngn };
+          startFlwPoll();
+        }
+        render();
       } else {
         state.flw = { phase: 'failed', message: 'The payment could not be started. Nothing was charged.' };
         render();
@@ -2480,6 +2539,17 @@ document.addEventListener('submit', async e => {
         render();
       }
     }
+  } else if (id === 'flwOtpForm') {
+    e.preventDefault();
+    try {
+      await api('/wallet/deposit-otp', {
+        method: 'POST',
+        body: { reference: state.flw.reference, otp: $('#flwOtp').value.trim() }
+      });
+      state.flw.phase = 'wait';
+      startFlwPoll();
+      render();
+    } catch (err) { toast(err.detail || 'That code was not accepted — check it and try again.'); }
   } else if (id === 'momoOtpForm') {
     e.preventDefault();
     try {
