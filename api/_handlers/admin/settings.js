@@ -1,6 +1,6 @@
 const { sql, readBody, send, guard, requireAdmin, requireSuperAdmin, ensureAdminTables, getSettings } = require('../../_lib');
 
-const KEYS = ['gateway_enabled', 'payouts_frozen', 'admin_commission_pct', 'user_cashback_pct', 'referral_deposit_bonus_ghs', 'referral_deposit_bonus_ngn', 'cashout_margin_pct', 'fx_ngn_per_ghs', 'deposit_bonus_ghs_ratio', 'deposit_bonus_ngn_ratio', 'deposit_min_ghs', 'deposit_min_ngn', 'verification_fee_ghs', 'withdraw_min_cumulative_ghs', 'withdraw_min_ghs', 'withdraw_min_ngn', 'ntt_enabled', 'ntt_fee_ghs', 'maintenance_mode', 'maintenance_message'];
+const KEYS = ['gateway_enabled', 'payouts_frozen', 'admin_commission_pct', 'user_cashback_pct', 'referral_deposit_bonus_ghs', 'referral_deposit_bonus_ngn', 'referral_deposit_bonus_usd', 'cashout_margin_pct', 'fx_ngn_per_ghs', 'fx_usd_per_ghs', 'deposit_bonus_ghs_ratio', 'deposit_bonus_ngn_ratio', 'deposit_bonus_usd_ratio', 'deposit_min_ghs', 'deposit_min_ngn', 'deposit_min_usd', 'verification_fee_ghs', 'withdraw_min_cumulative_ghs', 'withdraw_min_ghs', 'withdraw_min_ngn', 'withdraw_min_usd', 'ntt_enabled', 'ntt_fee_ghs', 'maintenance_mode', 'maintenance_message'];
 
 // Platform control settings. Any admin can read them (dashboards show
 // the state); only the super admin can change them: the ShinobiPay
@@ -38,12 +38,22 @@ module.exports = guard(async (req, res) => {
     if (!(v >= 0 && v <= 10000000)) return send(res, 400, { error: 'invalid_bonus', detail: 'Referral deposit bonus (NGN) must be between 0 and 10000000.' });
     updates.referral_deposit_bonus_ngn = String(v);
   }
+  if (body.referral_deposit_bonus_usd !== undefined) {
+    const v = Number(body.referral_deposit_bonus_usd);
+    if (!(v >= 0 && v <= 100000)) return send(res, 400, { error: 'invalid_bonus', detail: 'Referral deposit bonus (USD) must be between 0 and 100000.' });
+    updates.referral_deposit_bonus_usd = String(v);
+  }
   if (body.fx_ngn_per_ghs !== undefined) {
     const v = Number(body.fx_ngn_per_ghs);
     if (!(v >= 10 && v <= 1000)) return send(res, 400, { error: 'invalid_fx', detail: 'Exchange rate (NGN per 1 GHS) must be between 10 and 1000.' });
     updates.fx_ngn_per_ghs = String(v);
   }
-  for (const k of ['deposit_bonus_ghs_ratio', 'deposit_bonus_ngn_ratio']) {
+  if (body.fx_usd_per_ghs !== undefined) {
+    const v = Number(body.fx_usd_per_ghs);
+    if (!(v >= 1 && v <= 100)) return send(res, 400, { error: 'invalid_fx', detail: 'Exchange rate (GHS per 1 USD) must be between 1 and 100.' });
+    updates.fx_usd_per_ghs = String(v);
+  }
+  for (const k of ['deposit_bonus_ghs_ratio', 'deposit_bonus_ngn_ratio', 'deposit_bonus_usd_ratio']) {
     if (body[k] !== undefined) {
       const v = Number(body[k]);
       if (!(v >= 0 && v <= 1)) return send(res, 400, { error: 'invalid_bonus_ratio', detail: 'Bonus ratios must be between 0 and 1.' });
@@ -59,6 +69,11 @@ module.exports = guard(async (req, res) => {
     const v = Number(body.deposit_min_ngn);
     if (!(v >= 10 && v <= 2000000)) return send(res, 400, { error: 'invalid_min_deposit', detail: 'Minimum deposit (NGN) must be between 10 and 2,000,000.' });
     updates.deposit_min_ngn = String(v);
+  }
+  if (body.deposit_min_usd !== undefined) {
+    const v = Number(body.deposit_min_usd);
+    if (!(v >= 1 && v <= 350)) return send(res, 400, { error: 'invalid_min_deposit', detail: 'Minimum deposit (USD) must be between 1 and 350.' });
+    updates.deposit_min_usd = String(v);
   }
   if (body.referral_deposit_bonus_ghs !== undefined) {
     const v = Number(body.referral_deposit_bonus_ghs);
@@ -90,6 +105,11 @@ module.exports = guard(async (req, res) => {
     const v = Number(body.withdraw_min_ngn);
     if (!(v >= 10 && v <= 2000000)) return send(res, 400, { error: 'invalid_min_withdraw', detail: 'Minimum withdrawal (NGN) must be between 10 and 2,000,000.' });
     updates.withdraw_min_ngn = String(v);
+  }
+  if (body.withdraw_min_usd !== undefined) {
+    const v = Number(body.withdraw_min_usd);
+    if (!(v >= 1 && v <= 10000)) return send(res, 400, { error: 'invalid_min_withdraw', detail: 'Minimum withdrawal (USD) must be between 1 and 10,000.' });
+    updates.withdraw_min_usd = String(v);
   }
   if (body.ntt_enabled !== undefined) updates.ntt_enabled = body.ntt_enabled ? '1' : '0';
   if (body.ntt_fee_ghs !== undefined) {

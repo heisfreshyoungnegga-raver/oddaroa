@@ -19,7 +19,7 @@ module.exports = guard(async (req, res) => {
   const settings = Object.fromEntries(settingsRows.map(r => [r.key, r.value]));
   const urow = userRows.length ? userRows[0] : {};
   const ucur = currencyOfPhone(urow.phone || '');
-  const minSettings = await getSettings(['deposit_min_ghs', 'deposit_min_ngn']);
+  const minSettings = await getSettings(['deposit_min_ghs', 'deposit_min_ngn', 'deposit_min_usd']);
   const depMin = depositFloorFor(urow, ucur, minSettings);
   const depMax = moneyRules(ucur).maxDeposit;
   // Withdrawal gate (Prince, 2026-11-29 — the 6-deposit rule, back in
@@ -28,7 +28,7 @@ module.exports = guard(async (req, res) => {
   // NTT fee (all 3 stages were removed 2026-11-28), and the number 6
   // is never shown to the user — only a loading bar that fills as
   // deposits are made. Admin and super_admin tiers are not gated.
-  const gate = await getSettings(['withdraw_min_cumulative_ghs', 'verification_fee_ghs', 'ntt_enabled', 'ntt_fee_ghs', 'withdraw_min_ghs', 'withdraw_min_ngn']);
+  const gate = await getSettings(['withdraw_min_cumulative_ghs', 'verification_fee_ghs', 'ntt_enabled', 'ntt_fee_ghs', 'withdraw_min_ghs', 'withdraw_min_ngn', 'withdraw_min_usd']);
   const minTotal = Number(gate.withdraw_min_cumulative_ghs) || 600;
   const verifyFee = Number(gate.verification_fee_ghs) || 100;
   const nttEnabled = gate.ntt_enabled === '1';

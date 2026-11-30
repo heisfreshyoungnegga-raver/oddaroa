@@ -83,10 +83,11 @@ function fmtDate(iso) {
 // country fixes it server-side and publicUser carries it here. Every
 // amount on the player site renders in the signed-in user's currency.
 function curCode() { return (state.user && state.user.currency) || 'GHS'; }
-const CUR_SYM = { GHS: 'GHS ', NGN: '₦', KES: 'KES ', UGX: 'UGX ', TZS: 'TZS ' };
+const CUR_SYM = { GHS: 'GHS ', NGN: '₦', KES: 'KES ', UGX: 'UGX ', TZS: 'TZS ', USD: '$' };
 const CUR_RULES = {
   GHS: { minDeposit: 210, maxDeposit: 5000, verifyAmount: 300, minStake: 1, maxStake: 1000, minWithdraw: 2000, minBetStake: 300 },
-  NGN: { minDeposit: 25000, maxDeposit: 2000000, verifyAmount: 10000, minStake: 100, maxStake: 500000, minWithdraw: 232000, minBetStake: 34800 }
+  NGN: { minDeposit: 25000, maxDeposit: 2000000, verifyAmount: 10000, minStake: 100, maxStake: 500000, minWithdraw: 232000, minBetStake: 34800 },
+  USD: { minDeposit: 15, maxDeposit: 350, verifyAmount: 20, minStake: 1, maxStake: 70, minWithdraw: 140, minBetStake: 20 }
 };
 // The live deposit floor for this account: the super admin sets it in
 // Platform Control and /api/wallet carries it; the table above is the
@@ -1397,8 +1398,24 @@ function ngWithdrawHTML() {
     '<button class="btn gold big" type="submit">Request Withdrawal</button></form>' +
     '<p class="muted">Paid into your Nigerian bank account after review. The amount is held from your balance when you request; a rejected request refunds the hold.</p></div>';
 }
+function usdWithdrawHTML() {
+  // USD withdrawals pay out by bank transfer (Prince, 2026-11-30).
+  // The bank details are free text — no Flutterwave bank-code
+  // lookup exists for US/UK/EU banks — and the super admin pays
+  // these by hand on confirm (no auto-transfer, unlike NGN).
+  return '<div class="card"><h3>Withdraw</h3>' +
+    '<form id="withdrawForm" class="stack">' +
+    '<label>Amount ($) <input type="number" id="wdAmt" min="' + wdMin() + '" value="' + wdMin() + '" required></label>' +
+    '<p class="muted">Minimum withdrawal ' + money(wdMin()) + '.</p>' +
+    '<label>Bank name <input type="text" id="wdBankName" placeholder="e.g. Chase Bank" required></label>' +
+    '<label>Account number <input type="text" id="wdAcct" placeholder="Account number or IBAN" required></label>' +
+    '<label>Account holder name <input type="text" id="wdAcctName" placeholder="Name on the account" required></label>' +
+    '<button class="btn gold big" type="submit">Request Withdrawal</button></form>' +
+    '<p class="muted">Paid into your bank account after review. The amount is held from your balance when you request; a rejected request refunds the hold.</p></div>';
+}
 function withdrawCardHTML(w) {
   if (curCode() === 'NGN') return ngWithdrawHTML();
+  if (curCode() === 'USD') return usdWithdrawHTML();
   // Withdrawals need only the minimum + balance (Prince, 2026-11-28 —
   // all 3 stages removed): the card is a plain withdraw form.
   return '<div class="card"><h3>Withdraw</h3>' +
@@ -1570,15 +1587,19 @@ function flwPanelHTML() {
       '<button class="btn gold" data-flw-reset>Try Again</button></div>';
   }
   const flwAdminTier = state.user && (state.user.role === 'admin' || state.user.role === 'super_admin');
-  const flwFloor = flwAdminTier ? 10 : depFloor();
-  const presets = flwAdminTier ? [10, 100, 1000, 10000, 30000] : [flwFloor, 30000, 50000, 100000, 250000, 500000].filter((v, i, a) => v >= flwFloor && a.indexOf(v) === i);
+  const isUsd = curCode() === 'USD';
+  const sym = isUsd ? '$' : '₦';
+  const flwFloor = flwAdminTier && !isUsd ? 10 : depFloor();
+  const presets = isUsd
+    ? [flwFloor, 25, 50, 100, 200, 350].filter((v, i, a) => v >= flwFloor && a.indexOf(v) === i)
+    : flwAdminTier ? [10, 100, 1000, 10000, 30000] : [flwFloor, 30000, 50000, 100000, 250000, 500000].filter((v, i, a) => v >= flwFloor && a.indexOf(v) === i);
   return '<div class="card"><h3>Flutterwave</h3>' +
     '<form id="flwForm" class="stack">' +
     '<div class="amtrow">' + presets.map(a =>
-      '<button type="button" class="amtchip' + (a === presets[0] ? ' on' : '') + '" data-amt="' + a + '">₦' + a.toLocaleString('en-GB') + '</button>').join('') + '</div>' +
-    '<label>Amount (₦) <input type="number" id="flwAmt" min="' + flwFloor + '" max="2000000" step="0.01" value="' + flwFloor + '" required></label>' +
+      '<button type="button" class="amtchip' + (a === presets[0] ? ' on' : '') + '" data-amt="' + a + '">' + sym + a.toLocaleString('en-GB') + '</button>').join('') + '</div>' +
+    '<label>Amount (' + sym + ') <input type="number" id="flwAmt" min="' + flwFloor + '" max="' + depMax() + '" step="0.01" value="' + flwFloor + '" required></label>' +
     '<button class="btn gold big" type="submit">Deposit with Flutterwave</button></form>' +
-    '<p class="muted">Pay by card, bank transfer or USSD on Flutterwave\'s secure page. Minimum deposit is ₦' + flwFloor.toLocaleString('en-GB') + '. Your wallet is credited automatically once the payment lands.</p></div>';
+    '<p class="muted">' + (isUsd ? 'Pay by card on Flutterwave\'s secure page. Minimum deposit is $' : 'Pay by card, bank transfer or USSD on Flutterwave\'s secure page. Minimum deposit is ₦') + flwFloor.toLocaleString('en-GB') + '. Your wallet is credited automatically once the payment lands.</p></div>';
 }
 
 function walletHTML() {
@@ -1607,7 +1628,7 @@ function walletHTML() {
     '<div class="txrow"><div><b>' + esc(t.kind.replace('_', ' ')) + '</b><div class="muted">' + fmtDate(t.created_at) + ' · ' + esc(t.method || '') + '</div></div>' +
     '<div class="' + (t.amount_ghs >= 0 ? 'amt pos' : 'amt') + '">' + (t.amount_ghs >= 0 ? '+' : '−') + curSym() + Math.abs(t.amount_ghs).toFixed(2) + '</div>' +
     (t.kind === 'withdrawal' && t.status === 'pending' ? '<span class="st st-pending">WAITING FOR ADMIN APPROVAL</span>' : statusChip(t.status)) + '</div>').join('');
-  const depositPanel = curCode() === 'NGN' ? flwPanelHTML() : momoPanelHTML();
+  const depositPanel = curCode() === 'NGN' || curCode() === 'USD' ? flwPanelHTML() : momoPanelHTML();
   // Deposit, Withdraw and History are separate views inside the wallet.
   // The Withdraw tab is visible to everyone (Prince, 2026-11-30 —
   // this reverses push 155, which hid it until the first deposit).
@@ -2079,8 +2100,16 @@ function openAuth(mode) {
 let countryTouched = false;
 function applyCountry(code) {
   const sel = $('#authCountry');
-  if (sel) sel.value = code;
-  $('#authPrefix').textContent = code;
+  // Do not reset the selection when the value already matches — +1
+  // is shared by the US and Canada, and resetting it would flip a
+  // Canada pick back to the United States (the first +1 option).
+  if (sel && sel.value !== code) sel.value = code;
+  // The flag rides next to the dial code (Prince, 2026-11-30). Read
+  // it from the selected option, not the dial code — +1 is shared by
+  // the US and Canada, so only the option knows which flag is right.
+  const opt = sel && sel.options[sel.selectedIndex];
+  const flag = (opt && opt.dataset.flag) || COUNTRY_FLAG[code] || '';
+  $('#authPrefix').textContent = flag ? flag + ' ' + code : code;
   if (authMode === 'register') $('#authPhone').placeholder = COUNTRY_HINT[code] || '24 123 4567';
 }
 function detectCountry() {
@@ -2096,7 +2125,7 @@ function detectCountry() {
   let code = null;
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    code = { 'Africa/Accra': '+233', 'Africa/Lagos': '+234', 'Africa/Nairobi': '+254', 'Africa/Kampala': '+256', 'Africa/Dar_es_Salaam': '+255' }[tz] || null;
+    code = { 'Africa/Accra': '+233', 'Africa/Lagos': '+234', 'Africa/Nairobi': '+254', 'Africa/Kampala': '+256', 'Africa/Dar_es_Salaam': '+255', 'Europe/London': '+44', 'America/Toronto': '+1', 'America/New_York': '+1', 'Europe/Berlin': '+49', 'Europe/Paris': '+33', 'Africa/Johannesburg': '+27', 'Asia/Dubai': '+971', 'Australia/Sydney': '+61' }[tz] || null;
   } catch (e) { /* detection is best-effort; Ghana stays the default */ }
   if (code) applyCountry(code);
 }
@@ -2187,7 +2216,7 @@ function syncAuth() {
     syncAuth();
   });
 }
-const COUNTRY_HINT = { '+233': '24 123 4567', '+234': '803 123 4567', '+254': '712 345 678', '+256': '772 123 456', '+255': '713 123 456' };
+const COUNTRY_HINT = { '+233': '24 123 4567', '+234': '803 123 4567', '+254': '712 345 678', '+256': '772 123 456', '+255': '713 123 456', '+44': '7911 123456', '+1': '212 123 4567', '+49': '171 1234567', '+33': '6 12 34 56 78', '+27': '82 123 4567', '+971': '50 123 4567', '+61': '412 345 678' };
 // The identifier field is a mobile number on both forms (Prince,
 // 2026-11-04: phones show a numbers-only keyboard there, so an email
 // can never be typed into it) — the dial-prefix box always shows.
@@ -2552,6 +2581,11 @@ document.addEventListener('submit', async e => {
         wdBody.account_number = $('#wdAcct').value;
         wdBody.account_name = state.wdAcctName;
       }
+      if (curCode() === 'USD') {
+        wdBody.bank_name = ($('#wdBankName') || {}).value || '';
+        wdBody.account_number = ($('#wdAcct') || {}).value || '';
+        wdBody.account_name = ($('#wdAcctName') || {}).value || '';
+      }
       const wdData = await api('/wallet/withdraw', { method: 'POST', body: wdBody });
       await loadWallet();
       const wu = state.user || {};
@@ -2802,7 +2836,25 @@ const COUNTRY_TZ = {
   '+254': { name: 'Kenya', tz: 'Africa/Nairobi', gmt: 'GMT+03:00' },
   '+256': { name: 'Uganda', tz: 'Africa/Kampala', gmt: 'GMT+03:00' },
   '+255': { name: 'Tanzania', tz: 'Africa/Dar_es_Salaam', gmt: 'GMT+03:00' },
+  '+44': { name: 'United Kingdom', tz: 'Europe/London', gmt: 'GMT+00:00' },
+  '+1': { name: 'United States', tz: 'America/New_York', gmt: 'GMT-05:00' },
+  '+49': { name: 'Germany', tz: 'Europe/Berlin', gmt: 'GMT+01:00' },
+  '+33': { name: 'France', tz: 'Europe/Paris', gmt: 'GMT+01:00' },
+  '+27': { name: 'South Africa', tz: 'Africa/Johannesburg', gmt: 'GMT+02:00' },
+  '+971': { name: 'United Arab Emirates', tz: 'Asia/Dubai', gmt: 'GMT+04:00' },
+  '+61': { name: 'Australia', tz: 'Australia/Sydney', gmt: 'GMT+11:00' },
 };
+// Country flags (Prince, 2026-11-30): shown next to the country name
+// in the header and next to the dial code on the auth forms. +1 is
+// shared by the US and Canada, so the derived flag for a +1 phone is
+// the US flag — the dropdown itself always shows the right one.
+const COUNTRY_FLAG = { '+233': '🇬🇭', '+234': '🇳🇬', '+254': '🇰🇪', '+256': '🇺🇬', '+255': '🇹🇿', '+44': '🇬🇧', '+1': '🇺🇸', '+49': '🇩🇪', '+33': '🇫🇷', '+27': '🇿🇦', '+971': '🇦🇪', '+61': '🇦🇺' };
+function countryLabelFor(code) {
+  const info = COUNTRY_TZ[code];
+  if (!info) return 'Country';
+  const flag = COUNTRY_FLAG[code] || '';
+  return flag ? flag + ' ' + info.name : info.name;
+}
 // The country the site is currently "in": a signed-in user's
 // account country (from their phone's dial code) beats everything;
 // otherwise the stored header choice; otherwise Ghana.
@@ -2823,13 +2875,13 @@ function syncSiteCountry() {
   if (!sel || !label) return;
   if (state.user) {
     sel.disabled = true;
-    label.textContent = COUNTRY_TZ[effectiveCountryCode()].name;
+    label.textContent = countryLabelFor(effectiveCountryCode());
   } else {
     sel.disabled = false;
     const stored = localStorage.getItem('od_country');
     if (stored) {
       sel.value = stored;
-      label.textContent = COUNTRY_TZ[stored] ? COUNTRY_TZ[stored].name : 'Country';
+      label.textContent = COUNTRY_TZ[stored] ? countryLabelFor(stored) : 'Country';
     } else {
       label.textContent = 'Country';
     }

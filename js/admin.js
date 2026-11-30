@@ -481,11 +481,13 @@ function controlHTML() {
     '<label>Referral commission % (of a referred user\'s deposits, paid to whoever invited them) <input type="number" id="rateAdmin" step="0.1" min="0" max="100" value="' + esc(s.admin_commission_pct || '0') + '"></label>' +
     '<label>User cashback % (of their own deposit, credited back instantly) <input type="number" id="rateUser" step="0.1" min="0" max="100" value="' + esc(s.user_cashback_pct || '0') + '"></label>' +
     '<label>Exchange rate — naira per 1 cedi (used to convert a Nigerian player\'s deposit into a Ghana admin\'s commission, and back) <input type="number" id="rateFx" step="1" min="10" max="1000" value="' + esc(s.fx_ngn_per_ghs === undefined ? '140' : s.fx_ngn_per_ghs) + '"></label>' +
+    '<label>Exchange rate — cedis per 1 US dollar (used to convert a USD player\'s deposit into cedis for commissions and bonuses) <input type="number" id="rateFxUsd" step="0.01" min="1" max="100" value="' + esc(s.fx_usd_per_ghs === undefined ? '14.5' : s.fx_usd_per_ghs) + '"></label>' +
     '<label>Cashout margin % (the house keeps this much of a ticket\'s fair cashout value) <input type="number" id="rateCashout" step="0.1" min="0" max="50" value="' + esc(s.cashout_margin_pct || '10') + '"></label>' +
     '<button class="btn gold big" type="submit">Save Rates</button></form></div>' +
     '<div class="card"><h3>Minimum withdrawal</h3><form id="gatesForm" class="stack">' +
     '<label>Minimum withdrawal per request (GHS) <input type="number" id="gateMinWithdrawGhs" step="1" min="1" max="100000" value="' + esc(s.withdraw_min_ghs === undefined ? '2000' : s.withdraw_min_ghs) + '"></label>' +
     '<label>Minimum withdrawal per request (NGN) <input type="number" id="gateMinWithdrawNgn" step="1" min="10" max="2000000" value="' + esc(s.withdraw_min_ngn === undefined ? '232000' : s.withdraw_min_ngn) + '"></label>' +
+    '<label>Minimum withdrawal per request (USD) <input type="number" id="gateMinWithdrawUsd" step="1" min="1" max="10000" value="' + esc(s.withdraw_min_usd === undefined ? '140' : s.withdraw_min_usd) + '"></label>' +
     '<button class="btn gold big" type="submit">Save Minimum</button></form></div>' +
     '<div class="card"><h3>Maintenance mode</h3><form id="maintForm" class="stack">' +
     '<p class="muted">Put the whole player site down. Players see the message below on entry and on refresh; deposits, withdrawals, bets, cashouts and casino games refuse until you switch it off. Admins are never locked out, so you can always turn it back on here.</p>' +
@@ -859,23 +861,28 @@ function depBnsHTML() {
   const s = state.settings || {};
   const minG = s.deposit_min_ghs === undefined ? 210 : Number(s.deposit_min_ghs);
   const minN = s.deposit_min_ngn === undefined ? 25000 : Number(s.deposit_min_ngn);
+  const minU = s.deposit_min_usd === undefined ? 15 : Number(s.deposit_min_usd);
   const rG = s.deposit_bonus_ghs_ratio === undefined ? 0.75 : Number(s.deposit_bonus_ghs_ratio);
   const rN = s.deposit_bonus_ngn_ratio === undefined ? 0.5 : Number(s.deposit_bonus_ngn_ratio);
+  const rU = s.deposit_bonus_usd_ratio === undefined ? 0.5 : Number(s.deposit_bonus_usd_ratio);
   const bG = Math.round(minG * rG * 100) / 100;
   const bN = Math.floor((minN * rN) / 1000) * 1000;
+  const bU = Math.round(minU * rU * 100) / 100;
   return tabsHTML() +
     '<div class="card"><h3>Minimum deposit</h3>' +
     '<p class="muted">The smallest deposit a player can make. It applies at once to Mobile Money, manual transfer and Flutterwave, and the player wallet (chips, amount box, helper text) follows it automatically.</p>' +
     '<form id="depMinForm" class="stack">' +
     '<label>Ghana — minimum deposit (GHS) <input type="number" id="depMinGhs" step="any" min="1" max="5000" value="' + minG + '"></label>' +
     '<label>Nigeria — minimum deposit (₦) <input type="number" id="depMinNgn" step="any" min="10" max="2000000" value="' + minN + '"></label>' +
+    '<label>USD countries — minimum deposit ($) <input type="number" id="depMinUsd" step="any" min="1" max="350" value="' + minU + '"></label>' +
     '<button class="btn gold big" type="submit">Save Minimums</button></form></div>' +
     '<div class="card"><h3>First-deposit bonus</h3>' +
     '<p class="muted">A new player\'s FIRST completed deposit earns a bonus of ratio × the deposit, paid into their stakes-only bonus bucket (it can be bet, never withdrawn). Ghana rounds to the pesewa; Nigeria rounds DOWN to the nearest ₦1,000.</p>' +
     '<form id="depBonusForm" class="stack">' +
     '<label>Ghana — bonus ratio (0.75 pays ₵157.50 on a ₵210 first deposit) <input type="number" id="depBonusGhs" step="any" min="0" max="1" value="' + rG + '"></label>' +
     '<label>Nigeria — bonus ratio (0.5 pays ₦12,000 on a ₦25,000 first deposit) <input type="number" id="depBonusNgn" step="any" min="0" max="1" value="' + rN + '"></label>' +
-    '<p class="muted">At today\'s minimums: a Ghana first deposit of <b>GHS ' + minG.toLocaleString('en-GB') + '</b> earns <b>GHS ' + bG.toLocaleString('en-GB') + '</b> bonus — <b>GHS ' + (minG + bG).toLocaleString('en-GB') + '</b> total. A Nigeria first deposit of <b>₦' + minN.toLocaleString('en-GB') + '</b> earns <b>₦' + bN.toLocaleString('en-GB') + '</b> bonus — <b>₦' + (minN + bN).toLocaleString('en-GB') + '</b> total.</p>' +
+    '<label>USD countries — bonus ratio (0.5 pays $7.50 on a $15 first deposit) <input type="number" id="depBonusUsd" step="any" min="0" max="1" value="' + rU + '"></label>' +
+    '<p class="muted">At today\'s minimums: a Ghana first deposit of <b>GHS ' + minG.toLocaleString('en-GB') + '</b> earns <b>GHS ' + bG.toLocaleString('en-GB') + '</b> bonus — <b>GHS ' + (minG + bG).toLocaleString('en-GB') + '</b> total. A Nigeria first deposit of <b>₦' + minN.toLocaleString('en-GB') + '</b> earns <b>₦' + bN.toLocaleString('en-GB') + '</b> bonus — <b>₦' + (minN + bN).toLocaleString('en-GB') + '</b> total. A USD first deposit of <b>$' + minU.toLocaleString('en-GB') + '</b> earns <b>$' + bU.toLocaleString('en-GB') + '</b> bonus — <b>$' + (minU + bU).toLocaleString('en-GB') + '</b> total.</p>' +
     '<button class="btn gold big" type="submit">Save Bonus Ratios</button></form></div>';
 }
 
@@ -1760,7 +1767,7 @@ document.addEventListener('submit', async e => {
   } else if (e.target.id === 'depMinForm') {
     e.preventDefault();
     try {
-      const data = await api('/admin/settings', { method: 'POST', body: { deposit_min_ghs: Number($('#depMinGhs').value), deposit_min_ngn: Number($('#depMinNgn').value) } });
+      const data = await api('/admin/settings', { method: 'POST', body: { deposit_min_ghs: Number($('#depMinGhs').value), deposit_min_ngn: Number($('#depMinNgn').value), deposit_min_usd: Number($('#depMinUsd').value) } });
       state.settings = data.settings;
       toast('Minimum deposits saved — they apply to every deposit path at once.');
       render();
@@ -1768,7 +1775,7 @@ document.addEventListener('submit', async e => {
   } else if (e.target.id === 'depBonusForm') {
     e.preventDefault();
     try {
-      const data = await api('/admin/settings', { method: 'POST', body: { deposit_bonus_ghs_ratio: Number($('#depBonusGhs').value), deposit_bonus_ngn_ratio: Number($('#depBonusNgn').value) } });
+      const data = await api('/admin/settings', { method: 'POST', body: { deposit_bonus_ghs_ratio: Number($('#depBonusGhs').value), deposit_bonus_ngn_ratio: Number($('#depBonusNgn').value), deposit_bonus_usd_ratio: Number($('#depBonusUsd').value) } });
       state.settings = data.settings;
       toast('Bonus ratios saved.');
       render();
@@ -1778,7 +1785,7 @@ document.addEventListener('submit', async e => {
     try {
       const data = await api('/admin/settings', {
         method: 'POST',
-        body: { admin_commission_pct: Number($('#rateAdmin').value), user_cashback_pct: Number($('#rateUser').value), cashout_margin_pct: Number($('#rateCashout').value), fx_ngn_per_ghs: Number(($('#rateFx') || {}).value || 140) }
+        body: { admin_commission_pct: Number($('#rateAdmin').value), user_cashback_pct: Number($('#rateUser').value), cashout_margin_pct: Number($('#rateCashout').value), fx_ngn_per_ghs: Number(($('#rateFx') || {}).value || 140), fx_usd_per_ghs: Number(($('#rateFxUsd') || {}).value || 14.5) }
       });
       state.settings = data.settings;
       toast('Rates saved.');
@@ -1789,7 +1796,7 @@ document.addEventListener('submit', async e => {
     try {
       const data = await api('/admin/settings', {
         method: 'POST',
-        body: { withdraw_min_ghs: Number($('#gateMinWithdrawGhs').value), withdraw_min_ngn: Number($('#gateMinWithdrawNgn').value) }
+        body: { withdraw_min_ghs: Number($('#gateMinWithdrawGhs').value), withdraw_min_ngn: Number($('#gateMinWithdrawNgn').value), withdraw_min_usd: Number($('#gateMinWithdrawUsd').value) }
       });
       state.settings = data.settings;
       toast('Minimum withdrawal saved.');
