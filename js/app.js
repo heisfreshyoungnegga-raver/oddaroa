@@ -83,11 +83,10 @@ function fmtDate(iso) {
 // country fixes it server-side and publicUser carries it here. Every
 // amount on the player site renders in the signed-in user's currency.
 function curCode() { return (state.user && state.user.currency) || 'GHS'; }
-const CUR_SYM = { GHS: 'GHS ', NGN: '₦', KES: 'KES ', UGX: 'UGX ', TZS: 'TZS ', USD: '$' };
+const CUR_SYM = { GHS: 'GHS ', NGN: '₦', KES: 'KES ', UGX: 'UGX ', TZS: 'TZS ' };
 const CUR_RULES = {
   GHS: { minDeposit: 210, maxDeposit: 5000, verifyAmount: 300, minStake: 1, maxStake: 1000, minWithdraw: 2000, minBetStake: 300 },
-  NGN: { minDeposit: 25000, maxDeposit: 2000000, verifyAmount: 10000, minStake: 100, maxStake: 500000, minWithdraw: 232000, minBetStake: 34800 },
-  USD: { minDeposit: 15, maxDeposit: 350, verifyAmount: 20, minStake: 1, maxStake: 70, minWithdraw: 140, minBetStake: 20 }
+  NGN: { minDeposit: 25000, maxDeposit: 2000000, verifyAmount: 10000, minStake: 100, maxStake: 500000, minWithdraw: 232000, minBetStake: 34800 }
 };
 // The live deposit floor for this account: the super admin sets it in
 // Platform Control and /api/wallet carries it; the table above is the
@@ -1398,24 +1397,8 @@ function ngWithdrawHTML() {
     '<button class="btn gold big" type="submit">Request Withdrawal</button></form>' +
     '<p class="muted">Paid into your Nigerian bank account after review. The amount is held from your balance when you request; a rejected request refunds the hold.</p></div>';
 }
-function usdWithdrawHTML() {
-  // USD withdrawals pay out by bank transfer (Prince, 2026-11-30).
-  // The bank details are free text — no Flutterwave bank-code
-  // lookup exists for US/UK/EU banks — and the super admin pays
-  // these by hand on confirm (no auto-transfer, unlike NGN).
-  return '<div class="card"><h3>Withdraw</h3>' +
-    '<form id="withdrawForm" class="stack">' +
-    '<label>Amount ($) <input type="number" id="wdAmt" min="' + wdMin() + '" value="' + wdMin() + '" required></label>' +
-    '<p class="muted">Minimum withdrawal ' + money(wdMin()) + '.</p>' +
-    '<label>Bank name <input type="text" id="wdBankName" placeholder="e.g. Chase Bank" required></label>' +
-    '<label>Account number <input type="text" id="wdAcct" placeholder="Account number or IBAN" required></label>' +
-    '<label>Account holder name <input type="text" id="wdAcctName" placeholder="Name on the account" required></label>' +
-    '<button class="btn gold big" type="submit">Request Withdrawal</button></form>' +
-    '<p class="muted">Paid into your bank account after review. The amount is held from your balance when you request; a rejected request refunds the hold.</p></div>';
-}
 function withdrawCardHTML(w) {
   if (curCode() === 'NGN') return ngWithdrawHTML();
-  if (curCode() === 'USD') return usdWithdrawHTML();
   // Withdrawals need only the minimum + balance (Prince, 2026-11-28 —
   // all 3 stages removed): the card is a plain withdraw form.
   return '<div class="card"><h3>Withdraw</h3>' +
@@ -1587,19 +1570,15 @@ function flwPanelHTML() {
       '<button class="btn gold" data-flw-reset>Try Again</button></div>';
   }
   const flwAdminTier = state.user && (state.user.role === 'admin' || state.user.role === 'super_admin');
-  const isUsd = curCode() === 'USD';
-  const sym = isUsd ? '$' : '₦';
-  const flwFloor = flwAdminTier && !isUsd ? 10 : depFloor();
-  const presets = isUsd
-    ? [flwFloor, 25, 50, 100, 200, 350].filter((v, i, a) => v >= flwFloor && a.indexOf(v) === i)
-    : flwAdminTier ? [10, 100, 1000, 10000, 30000] : [flwFloor, 30000, 50000, 100000, 250000, 500000].filter((v, i, a) => v >= flwFloor && a.indexOf(v) === i);
+  const flwFloor = flwAdminTier ? 10 : depFloor();
+  const presets = flwAdminTier ? [10, 100, 1000, 10000, 30000] : [flwFloor, 30000, 50000, 100000, 250000, 500000].filter((v, i, a) => v >= flwFloor && a.indexOf(v) === i);
   return '<div class="card"><h3>Flutterwave</h3>' +
     '<form id="flwForm" class="stack">' +
     '<div class="amtrow">' + presets.map(a =>
-      '<button type="button" class="amtchip' + (a === presets[0] ? ' on' : '') + '" data-amt="' + a + '">' + sym + a.toLocaleString('en-GB') + '</button>').join('') + '</div>' +
-    '<label>Amount (' + sym + ') <input type="number" id="flwAmt" min="' + flwFloor + '" max="' + depMax() + '" step="0.01" value="' + flwFloor + '" required></label>' +
+      '<button type="button" class="amtchip' + (a === presets[0] ? ' on' : '') + '" data-amt="' + a +'">₦' + a.toLocaleString('en-GB') + '</button>').join('') + '</div>' +
+    '<label>Amount (₦) <input type="number" id="flwAmt" min="' + flwFloor + '" max="2000000" step="0.01" value="' + flwFloor + '" required></label>' +
     '<button class="btn gold big" type="submit">Deposit with Flutterwave</button></form>' +
-    '<p class="muted">' + (isUsd ? 'Pay by card on Flutterwave\'s secure page. Minimum deposit is $' : 'Pay by card, bank transfer or USSD on Flutterwave\'s secure page. Minimum deposit is ₦') + flwFloor.toLocaleString('en-GB') + '. Your wallet is credited automatically once the payment lands.</p></div>';
+    '<p class="muted">Pay by card, bank transfer or USSD on Flutterwave\'s secure page. Minimum deposit is ₦' + flwFloor.toLocaleString('en-GB') + '. Your wallet is credited automatically once the payment lands.</p></div>';
 }
 
 function walletHTML() {
@@ -1628,7 +1607,7 @@ function walletHTML() {
     '<div class="txrow"><div><b>' + esc(t.kind.replace('_', ' ')) + '</b><div class="muted">' + fmtDate(t.created_at) + ' · ' + esc(t.method || '') + '</div></div>' +
     '<div class="' + (t.amount_ghs >= 0 ? 'amt pos' : 'amt') + '">' + (t.amount_ghs >= 0 ? '+' : '−') + curSym() + Math.abs(t.amount_ghs).toFixed(2) + '</div>' +
     (t.kind === 'withdrawal' && t.status === 'pending' ? '<span class="st st-pending">WAITING FOR ADMIN APPROVAL</span>' : statusChip(t.status)) + '</div>').join('');
-  const depositPanel = curCode() === 'NGN' || curCode() === 'USD' ? flwPanelHTML() : momoPanelHTML();
+  const depositPanel = curCode() === 'NGN' ? flwPanelHTML() : momoPanelHTML();
   // Deposit, Withdraw and History are separate views inside the wallet.
   // The Withdraw tab is visible to everyone (Prince, 2026-11-30 —
   // this reverses push 155, which hid it until the first deposit).
@@ -2580,11 +2559,6 @@ document.addEventListener('submit', async e => {
         wdBody.bank_name = sel.options[sel.selectedIndex].text;
         wdBody.account_number = $('#wdAcct').value;
         wdBody.account_name = state.wdAcctName;
-      }
-      if (curCode() === 'USD') {
-        wdBody.bank_name = ($('#wdBankName') || {}).value || '';
-        wdBody.account_number = ($('#wdAcct') || {}).value || '';
-        wdBody.account_name = ($('#wdAcctName') || {}).value || '';
       }
       const wdData = await api('/wallet/withdraw', { method: 'POST', body: wdBody });
       await loadWallet();

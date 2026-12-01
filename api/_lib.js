@@ -147,10 +147,6 @@ function currencyOfPhone(phone) {
   if (d.startsWith('254')) return 'KES';
   if (d.startsWith('256')) return 'UGX';
   if (d.startsWith('255')) return 'TZS';
-  // USD countries (Prince, 2026-11-30): UK, Canada, US, Germany,
-  // France, South Africa, UAE, Australia. +1 is shared by the US
-  // and Canada — both are USD, so the prefix alone is enough.
-  if (d.startsWith('44') || d.startsWith('1') || d.startsWith('49') || d.startsWith('33') || d.startsWith('27') || d.startsWith('971') || d.startsWith('61')) return 'USD';
   return 'GHS';
 }
 // Per-currency money rules: deposit floors/ceilings, the verification
@@ -162,12 +158,7 @@ function currencyOfPhone(phone) {
 // The casino games keep minStake (GHS 1 / NGN 100).
 const CURRENCY_RULES = {
   GHS: { symbol: 'GHS ', minDeposit: 210, maxDeposit: 5000, verifyAmount: 300, minStake: 1, maxStake: 1000, minWithdraw: 2000, minBetStake: 300, bonusKey: 'referral_deposit_bonus_ghs', bonusDefault: 0 },
-  NGN: { symbol: '\u20a6', minDeposit: 25000, maxDeposit: 2000000, verifyAmount: 10000, minStake: 100, maxStake: 500000, minWithdraw: 232000, minBetStake: 34800, bonusKey: 'referral_deposit_bonus_ngn', bonusDefault: 5000 },
-  // USD (Prince, 2026-11-30): GHS figures at the 14.50 rate, rounded
-  // to clean dollars — min deposit $15, max $350, min withdraw $140,
-  // min sportsbook stake $20, casino $1-$70. Floors are portal
-  // settings (deposit_min_usd / withdraw_min_usd); these are fallbacks.
-  USD: { symbol: '$', minDeposit: 15, maxDeposit: 350, verifyAmount: 20, minStake: 1, maxStake: 70, minWithdraw: 140, minBetStake: 20, bonusKey: 'referral_deposit_bonus_usd', bonusDefault: 0 }
+  NGN: { symbol: '\u20a6', minDeposit: 25000, maxDeposit: 2000000, verifyAmount: 10000, minStake: 100, maxStake: 500000, minWithdraw: 232000, minBetStake: 34800, bonusKey: 'referral_deposit_bonus_ngn', bonusDefault: 5000 }
 };
 function moneyRules(currency) { return CURRENCY_RULES[currency] || CURRENCY_RULES.GHS; }
 
@@ -178,7 +169,7 @@ function moneyRules(currency) { return CURRENCY_RULES[currency] || CURRENCY_RULE
 // test the system (Prince's order, 2026-11-07).
 function depositFloorFor(user, currency, settings) {
   if (currency === 'NGN' && user && (user.role === 'admin' || user.role === 'super_admin')) return 10;
-  const key = currency === 'NGN' ? 'deposit_min_ngn' : currency === 'USD' ? 'deposit_min_usd' : 'deposit_min_ghs';
+  const key = currency === 'NGN' ? 'deposit_min_ngn' : 'deposit_min_ghs';
   const v = settings ? Number(settings[key]) : NaN;
   if (v > 0) return v;
   return moneyRules(currency).minDeposit;
@@ -189,7 +180,7 @@ function depositFloorFor(user, currency, settings) {
 // withdraw_min_ngn); the CURRENCY_RULES values (GHS 2,000 / NGN 232,000)
 // are only the fallback defaults. Same pattern as depositFloorFor.
 function withdrawFloorFor(currency, settings) {
-  const key = currency === 'NGN' ? 'withdraw_min_ngn' : currency === 'USD' ? 'withdraw_min_usd' : 'withdraw_min_ghs';
+  const key = currency === 'NGN' ? 'withdraw_min_ngn' : 'withdraw_min_ghs';
   const v = settings ? Number(settings[key]) : NaN;
   if (v > 0) return v;
   return moneyRules(currency).minWithdraw;
@@ -670,20 +661,12 @@ async function maintenanceBlocked(auth) {
 // 1 cedi, editable in Platform Control (fx_ngn_per_ghs, default 140).
 // Only GHS<->NGN has a live rate; every other pair is 1:1 because no
 // other currency has a working deposit rail yet.
-// USD rate: GHS per 1 USD (Prince's CardTrading rate, 14.50).
-// Passed as the 5th argument; callers that do not pass it get the
-// default. NGN<->USD bridges through GHS.
-function convertAmount(amount, fromCur, toCur, fxNgnPerGhs, fxUsdPerGhs) {
+function convertAmount(amount, fromCur, toCur, fxNgnPerGhs) {
   const a = Number(amount) || 0;
   if (fromCur === toCur) return a;
   const fx = Number(fxNgnPerGhs) > 0 ? Number(fxNgnPerGhs) : 140;
-  const fxUsd = Number(fxUsdPerGhs) > 0 ? Number(fxUsdPerGhs) : 14.5;
   if (fromCur === 'NGN' && toCur === 'GHS') return Math.round((a / fx) * 100) / 100;
   if (fromCur === 'GHS' && toCur === 'NGN') return Math.round(a * fx * 100) / 100;
-  if (fromCur === 'USD' && toCur === 'GHS') return Math.round(a * fxUsd * 100) / 100;
-  if (fromCur === 'GHS' && toCur === 'USD') return Math.round((a / fxUsd) * 100) / 100;
-  if (fromCur === 'NGN' && toCur === 'USD') return Math.round((a / fx / fxUsd) * 100) / 100;
-  if (fromCur === 'USD' && toCur === 'NGN') return Math.round(a * fxUsd * fx * 100) / 100;
   return a;
 }
 // First-deposit bonus (Prince, 2026-11-09): Ghana pays 157.50 on a
@@ -702,10 +685,6 @@ function firstDepositBonus(amount, currency, s) {
     const r = s && s.deposit_bonus_ngn_ratio !== undefined ? Number(s.deposit_bonus_ngn_ratio) : 0.5;
     return Math.floor((a * r) / 1000) * 1000;
   }
-  if (currency === 'USD') {
-    const r = s && s.deposit_bonus_usd_ratio !== undefined ? Number(s.deposit_bonus_usd_ratio) : 0.5;
-    return Math.round(a * r * 100) / 100;
-  }
   return 0;
 }
 // Commission split (Prince, 2026-11-09): the referring admin's take
@@ -714,9 +693,9 @@ function firstDepositBonus(amount, currency, s) {
 // charges and size stop mattering. Everything else in the commission
 // pot goes to the super admin. 'Rounded up to the 70%' — the admin
 // always sees the full flat 70, never a pesewa less.
-function splitCommission(earnPot, earnCur, fxNgnPerGhs, fxUsdPerGhs) {
+function splitCommission(earnPot, earnCur, fxNgnPerGhs) {
   const pot = Math.round((Number(earnPot) || 0) * 100) / 100;
-  const flat = convertAmount(70, 'GHS', earnCur, fxNgnPerGhs, fxUsdPerGhs);
+  const flat = convertAmount(70, 'GHS', earnCur, fxNgnPerGhs);
   const admin = Math.min(flat, pot);
   return { admin: Math.round(admin * 100) / 100, super: Math.round((pot - admin) * 100) / 100 };
 }
@@ -736,9 +715,9 @@ async function applyDepositRewards(userId, txnId, amountGhs, currency) {
   // (GH₵30,000 on a ₦30,000 deposit, Nov 2026).
   const rawAmount = Number(amountGhs);
   if (!(rawAmount > 0)) return;
-  const s = await getSettings(['admin_commission_pct', 'user_cashback_pct', 'fx_ngn_per_ghs', 'fx_usd_per_ghs', 'deposit_bonus_ghs_ratio', 'deposit_bonus_ngn_ratio', 'deposit_bonus_usd_ratio']);
+  const s = await getSettings(['admin_commission_pct', 'user_cashback_pct', 'fx_ngn_per_ghs', 'deposit_bonus_ghs_ratio', 'deposit_bonus_ngn_ratio']);
   const depCur = currency || 'GHS';
-  const amount = convertAmount(rawAmount, depCur, 'GHS', s.fx_ngn_per_ghs, s.fx_usd_per_ghs);
+  const amount = convertAmount(rawAmount, depCur, 'GHS', s.fx_ngn_per_ghs);
   const cashPct = Number(s.user_cashback_pct || 0);
   const commPct = Number(s.admin_commission_pct || 0);
   if (cashPct > 0) {
@@ -772,7 +751,7 @@ async function applyDepositRewards(userId, txnId, amountGhs, currency) {
     // First-deposit bonus keeps its deposit-currency rule (Nigeria:
     // half, floored to the nearest 1,000) — computed on the raw naira
     // amount first, then converted to cedis for the credit.
-    const bonus = convertAmount(firstDepositBonus(rawAmount, depCur, s), depCur, 'GHS', s.fx_ngn_per_ghs, s.fx_usd_per_ghs);
+    const bonus = convertAmount(firstDepositBonus(rawAmount, depCur, s), depCur, 'GHS', s.fx_ngn_per_ghs);
     if (bonus > 0) {
       const dupe = await sql('select id from wallet_transactions where external_ref = $1', ['firstbonus:' + txnId]);
       if (!dupe.length) {
@@ -812,7 +791,7 @@ async function applyDepositRewards(userId, txnId, amountGhs, currency) {
           // gets the full 70% pot, the way it always was. If the
           // referrer IS the super admin, or no distinct super admin
           // exists, he simply keeps the whole pot.
-          const parts = splitCommission(earn, earnCur, s.fx_ngn_per_ghs, s.fx_usd_per_ghs);
+          const parts = splitCommission(earn, earnCur, s.fx_ngn_per_ghs);
           let sup = null;
           if (priorDeps[0].n === 0 && inv[0].role !== 'super_admin' && parts.super > 0) {
             const supRows = await sql(
@@ -1270,9 +1249,9 @@ async function settleFlwAttempt(attempt) {
   // as cedis booked ~116x too much (GH₵30,000 on a ₦30,000 deposit).
   // Convert to the wallet currency (GHS) at the platform rate
   // (fx_ngn_per_ghs, editable in Platform Control) before any credit.
-  const fxSettings = await getSettings(['fx_ngn_per_ghs', 'fx_usd_per_ghs']);
+  const fxSettings = await getSettings(['fx_ngn_per_ghs']);
   const fx = Number(fxSettings.fx_ngn_per_ghs) > 0 ? Number(fxSettings.fx_ngn_per_ghs) : 140;
-  const creditGhs = convertAmount(Number(attempt.amount_ghs), attempt.currency || 'NGN', 'GHS', fx, fxSettings.fx_usd_per_ghs);
+  const creditGhs = convertAmount(Number(attempt.amount_ghs), attempt.currency || 'NGN', 'GHS', fx);
   const depNote = (attempt.currency || 'NGN') === 'NGN'
     ? `Flutterwave deposit (NGN ${Number(attempt.amount_ghs).toLocaleString('en-GB')} @ ${fx} -> GHS ${creditGhs.toFixed(2)})`
     : 'Flutterwave deposit';

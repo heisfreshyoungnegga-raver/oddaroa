@@ -30,7 +30,6 @@ module.exports = guard(async (req, res) => {
   await ensurePaymentTables();
   const urows = await sql('select phone, role from users where id = $1', [auth.uid]);
   const isNgn = urows.length && currencyOfPhone(urows[0].phone) === 'NGN';
-  const isUsd = urows.length && currencyOfPhone(urows[0].phone) === 'USD';
   // Minimum withdrawal (Prince, 2026-11-25): GHS 2,000 / NGN 232,000
   // by default. The super admin can change both amounts in Platform
   // Control (withdraw_min_ghs / withdraw_min_ngn); the defaults above
@@ -49,20 +48,6 @@ module.exports = guard(async (req, res) => {
       return send(res, 400, { error: 'bank_details_required', detail: 'Pick your bank and enter the 10-digit account number so we can pay you.' });
     }
     payoutMeta = { currency: 'NGN', bank_code: bankCode, bank_name: bankName, account_number: acctNum, account_name: acctName };
-    methodLabel = 'Bank transfer';
-  }
-  // USD accounts are paid by bank transfer too (Prince, 2026-11-30),
-  // but the bank details are free text — there is no Flutterwave
-  // bank-code lookup for US/UK/EU banks, so the super admin pays
-  // these by hand on confirm (no auto-transfer, unlike NGN).
-  if (isUsd) {
-    const bankName = String(body.bank_name || '').trim().slice(0, 80);
-    const acctNum = String(body.account_number || '').replace(/[^A-Za-z0-9]/g, '');
-    const acctName = String(body.account_name || '').trim().slice(0, 80);
-    if (!bankName || !acctNum || !acctName) {
-      return send(res, 400, { error: 'bank_details_required', detail: 'Enter the bank name, account number and account holder name so we can pay you.' });
-    }
-    payoutMeta = { currency: 'USD', bank_name: bankName, account_number: acctNum, account_name: acctName };
     methodLabel = 'Bank transfer';
   }
   // Bonus money is stake-only (Prince, 2026-11-09): the withdrawable
