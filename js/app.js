@@ -2183,7 +2183,7 @@ function syncAuth() {
   const phoneLabel = $('#authPhoneLabel');
   if (phoneLabel) phoneLabel.textContent = 'Mobile number';
   const phoneInput = $('#authPhone');
-  if (phoneInput) phoneInput.placeholder = COUNTRY_HINT[$('#authPrefix').textContent.trim()] || '24 123 4567';
+  if (phoneInput) phoneInput.placeholder = COUNTRY_HINT[(($('#authCountry') || {}).value || '').trim()] || '24 123 4567';
   syncLoginPrefix();
   $('#authAlt').innerHTML = login
     ? 'Need an account? <a href="#" id="authAltLink">Register</a>'
@@ -2699,7 +2699,12 @@ $('#authForm').addEventListener('submit', async e => {
   // sent as-is. Registration always requires an email (compulsory);
   // players also need a phone, while an admin invite may register
   // with email alone.
-  const prefix = $('#authPrefix').textContent.trim();
+  // The dial code comes from the country SELECT, never from the
+  // #authPrefix label — since push 163 that label carries the flag
+  // emoji too ('🇬🇭 +233'), and sending it made every sign-up (and
+  // every phone login) fail with invalid_phone (Kilo, 2026-12-02).
+  const countrySel = $('#authCountry');
+  const prefix = (countrySel && countrySel.value) || $('#authPrefix').textContent.trim().replace(/[^\d+]/g, '');
   const national = rawPhone.replace(/\D/g, '').replace(/^0+/, '');
   // A number typed in full international form (+234..., +254...)
   // is used exactly as typed — the prefix box is never stacked on

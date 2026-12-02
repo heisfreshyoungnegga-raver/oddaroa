@@ -11,7 +11,10 @@ const { sql, hashPassword, issueToken, readBody, send, guard, publicUser, ensure
 module.exports = guard(async (req, res) => {
   if (req.method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
   const { phone, password, display_name, ref, admin_invite, email } = await readBody(req);
-  let cleanPhone = String(phone || '').replace(/\s+/g, '');
+  let cleanPhone = String(phone || '').replace(/[^\d+]/g, '');
+  // (Tolerates a dial-code label riding along with the number, e.g.
+  // the '🇬🇭 +233' auth-prefix label sent by app.js v92 — the flag
+  // broke every sign-up from push 163 until push 165.)
   // Canonicalise Ghana numbers to international form (+233…) so one
   // person keeps one phone identity however the number was typed.
   if (/^0\d{9}$/.test(cleanPhone)) cleanPhone = '+233' + cleanPhone.slice(1);

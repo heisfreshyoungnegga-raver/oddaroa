@@ -25,7 +25,12 @@ module.exports = guard(async (req, res) => {
   // accounts may be created with either — see auth/register). Numbers
   // are matched in every form a person might type or be stored in:
   // international (+233…), trunk (0…) and bare country code (233…).
-  const ident = String(identifier || phone || '').replace(/\s+/g, '');
+  let ident = String(identifier || phone || '').replace(/\s+/g, '');
+  // Tolerate a dial-code label riding along with the number
+  // ('🇬🇭 +233…' — the auth prefix label since push 163): strip
+  // anything that is not a digit or '+' from phone identifiers.
+  // Email identifiers are left untouched.
+  if (!ident.includes('@')) ident = ident.replace(/[^\d+]/g, '');
   const lockKey = ident.toLowerCase();
   if (loginLocked(lockKey)) {
     return send(res, 429, { error: 'too_many_attempts', detail: 'Too many failed attempts. Wait 15 minutes and try again.' });
