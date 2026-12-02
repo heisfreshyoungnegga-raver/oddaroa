@@ -67,7 +67,7 @@ function toast(msg) {
   t.textContent = msg;
   t.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('on'), 3600);
+  toastTimer = setTimeout(() => { t.classList.remove('on'); t.textContent = ''; }, 3600);
 }
 function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 // A drawn padlock (vector), not the emoji — same icon everywhere a
@@ -169,6 +169,7 @@ function errToast(e, fallback) {
     wrong_phone_or_password: 'Wrong phone number or password.',
     invalid_invite: 'That invite link is invalid or has expired. Ask the super admin for a fresh one.',
     server_error: 'Something went wrong on our side — please try again in a moment.',
+    request_failed: 'Network problem — check your connection and try again.',
     phone_already_registered: 'That phone number is already registered — log in instead.',
     password_too_short: 'Password must be at least 6 characters.',
     weak_password: 'Choose a stronger password — at least 8 characters with upper and lower case letters, a number and a symbol.',
@@ -2766,13 +2767,20 @@ $('#authForm').addEventListener('submit', async e => {
     state.token = data.token;
     localStorage.setItem('od_token', data.token);
     state.user = data.user;
-    syncHeader();
-    closeAuth();
-    toast('Welcome back');
-    render();
-    checkMaintenance();
-    if (state.view === 'wallet') loadWallet();
-    if (state.view === 'bets') loadBets();
+    // The sign-in itself is done at this point: a failure in the
+    // display steps below must never surface as a sign-in error —
+    // the user IS logged in (2026-12-02: a 'Something went wrong.'
+    // pill flashed after every successful login in the test browser
+    // even though the session was live). Log it, do not toast it.
+    try {
+      syncHeader();
+      closeAuth();
+      toast('Welcome back');
+      render();
+      checkMaintenance();
+      if (state.view === 'wallet') loadWallet();
+      if (state.view === 'bets') loadBets();
+    } catch (e) { console.warn('post-login display failed', e); }
   } catch (err) {
     // A saved admin-invite token that no longer validates would
     // poison EVERY later sign-up on this browser — and its error
