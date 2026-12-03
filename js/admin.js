@@ -119,6 +119,7 @@ function tabsHTML() {
   if (superTools()) tabs.push(['depbns', 'Deposit & Bonus']);
   if (superTools()) tabs.push(['badges', 'Badges']);
   if (superTools()) tabs.push(['stakes', 'User Stakes']);
+  if (superTools()) tabs.push(['bgremove', 'Background Remover']);
   // Support chat is super-admin work only (Prince, 2026-11-08): the
   // regular Admin Portal carries no Support/Messages tab at all.
   if (!isSuperPortal) { const si = tabs.findIndex(t => t[0] === 'support'); if (si >= 0) tabs.splice(si, 1); }
@@ -666,6 +667,7 @@ function render() {
   if (state.tab === 'badges' && !superTools()) state.tab = 'dashboard';
   if (state.tab === 'depbns' && !superTools()) state.tab = 'dashboard';
   if (state.tab === 'stakes' && !superTools()) state.tab = 'dashboard';
+  if (state.tab === 'bgremove' && !superTools()) state.tab = 'dashboard';
   root.innerHTML =
     state.tab === 'dashboard' ? dashboardHTML() :
     state.tab === 'queue' ? tabsHTML() + queueHTML(false) :
@@ -675,11 +677,13 @@ function render() {
     state.tab === 'control' ? controlHTML() :
     state.tab === 'badges' ? badgesHTML() :
     state.tab === 'depbns' ? depBnsHTML() :
-    state.tab === 'stakes' ? stakesHTML() : supportHTML();
+    state.tab === 'stakes' ? stakesHTML() :
+    state.tab === 'bgremove' ? bgRemoveHTML() : supportHTML();
   renderFfGoals();
   renderFfBook();
   if (state.tab === 'badges') loadBadgeTeams();
   if (state.tab === 'stakes') loadStakes();
+  if (state.tab === 'bgremove') initBgRemover();
 }
 
 // ---- Team badges (super only; Prince, 2026-11-10) -----------------
@@ -1010,6 +1014,130 @@ function encodeBadgeFile(file, cb) {
   };
   img.onerror = () => toast('That image could not be read.');
   img.src = URL.createObjectURL(file);
+}
+// ---- Background Remover (super only; Prince, 2026-12-02) ----------
+// Upload any image and an on-device AI model strips its background:
+// nothing is uploaded anywhere, the picture never leaves the browser.
+// The model (~40 MB) downloads once from jsDelivr on first use, then
+// the browser caches it. Output is a transparent PNG — the best
+// format for a cut-out: lossless, keeps the alpha channel, and the
+// PNG can be uploaded straight onto the Badges tab as a team badge.
+const BGREMOVER_CDN = 'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/dist/index.mjs';
+const bgState = { name: '', srcBlob: null, srcURL: '', resultBlob: null, resultURL: '', busy: false, status: '', pct: 0, bg: 'checker' };
+let bgRemoveLib = null;
+
+function bgRemoveHTML() {
+  if (!superTools()) return tabsHTML() + '<div class="card"><p class="muted">Background Remover lives in the <a href="super-admin.html">Super Admin Portal</a>.</p></div>';
+  const s = bgState;
+  const prev = s.resultURL
+    ? '<div class="stack"><label>Result — transparent PNG</label>' +
+      '<div id="bgPrevWrap" style="border:1px solid var(--line);border-radius:10px;padding:12px;text-align:center;' + bgPrevStyle() + '">' +
+      '<img src="' + s.resultURL + '" alt="Background removed" style="max-width:100%;max-height:320px"></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost sm" data-bgbg="checker">Checker</button><button class="btn ghost sm" data-bgbg="dark">Dark</button><button class="btn ghost sm" data-bgbg="light">Light</button></div>' +
+      '<a class="btn gold big" id="bgDownload" href="' + s.resultURL + '" download="' + esc(bgDownloadName()) + '">Download PNG</a>' +
+      '<p class="muted">Tip: this PNG uploads straight onto the Badges tab as a team badge.</p></div>'
+    : '';
+  return tabsHTML() + '<div class="card"><h3>Background Remover</h3>' +
+    '<p class="muted">Upload a logo or picture and the background comes off — the AI runs on this device, so the image never leaves the browser. The first run downloads the AI model (about 40 MB) and the browser remembers it. The result is a transparent PNG, the best format for a cut-out.</p>' +
+    '<div class="stack">' +
+    '<div id="bgDrop" style="border:2px dashed var(--muted);border-radius:10px;padding:22px;text-align:center;cursor:pointer">' +
+    (s.srcURL ? '<img src="' + s.srcURL + '" alt="Original" style="max-width:100%;max-height:220px"><p class="muted">' + esc(s.name) + ' — tap to choose a different image</p>' : '<p><b>Tap to choose an image</b></p><p class="muted">or drop one here — JPG, PNG or WebP</p>') +
+    '<input type="file" id="bgFile" accept="image/*" hidden></div>' +
+    '<label>Or load from a link <input type="url" id="bgUrl" placeholder="https://…/logo.png" value=""></label>' +
+    '<button class="btn sm" id="bgLoadUrl">Load link</button>' +
+    '<button class="btn gold big" id="bgGo" ' + (s.srcBlob && !s.busy ? '' : 'disabled') + '>' + (s.busy ? 'Removing…' : 'Remove background') + '</button>' +
+    '<p class="muted" id="bgStatus">' + esc(s.status) + '</p>' +
+    '<progress id="bgProg" value="' + s.pct + '" max="100" style="width:100%;display:' + (s.busy || s.pct > 0 ? 'block' : 'none') + '"></progress>' +
+    prev +
+    '</div></div>';
+}
+function bgPrevStyle() {
+  if (bgState.bg === 'dark') return 'background:#111';
+  if (bgState.bg === 'light') return 'background:#fff';
+  return 'background:repeating-conic-gradient(#c9c9c9 0% 25%, #ffffff 0% 50%) 0 0 / 20px 20px';
+}
+function bgDownloadName() {
+  const base = (bgState.name || 'image').replace(/\.[^.]+$/, '').replace(/[^\w\-]+/g, '-').replace(/^-+|-+$/g, '') || 'image';
+  return base + '-no-bg.png';
+}
+function initBgRemover() {
+  const drop = $('#bgDrop'), file = $('#bgFile'), url = $('#bgUrl');
+  if (!drop || !file) return;
+  drop.addEventListener('click', e => { if (e.target !== file) file.click(); });
+  file.addEventListener('change', () => { if (file.files && file.files[0]) bgSetSource(file.files[0]); file.value = ''; });
+  ['dragover', 'dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.style.borderColor = '#f5c518'; }));
+  ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.style.borderColor = ''; }));
+  drop.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) bgSetSource(f); });
+  const loadBtn = $('#bgLoadUrl');
+  if (loadBtn) loadBtn.addEventListener('click', async () => {
+    const u = (url.value || '').trim();
+    if (!/^https?:\/\//i.test(u)) { toast('Paste a full image link starting with https://'); return; }
+    loadBtn.disabled = true;
+    try {
+      const r = await fetch(u, { mode: 'cors' });
+      if (!r.ok) throw new Error('That link returned ' + r.status + '.');
+      const blob = await r.blob();
+      if (!/^image\//.test(blob.type)) throw new Error('That link is not an image.');
+      bgSetSource(blob, u.split('/').pop().split('?')[0] || 'image');
+    } catch (e) { toast('That image could not be loaded — download it and use Upload instead.'); }
+    loadBtn.disabled = false;
+  });
+  const go = $('#bgGo');
+  if (go) go.addEventListener('click', bgRemoveRun);
+  document.querySelectorAll('[data-bgbg]').forEach(b => b.addEventListener('click', () => {
+    bgState.bg = b.dataset.bgbg;
+    const w = $('#bgPrevWrap');
+    if (w) w.setAttribute('style', 'border:1px solid var(--line);border-radius:10px;padding:12px;text-align:center;' + bgPrevStyle());
+  }));
+}
+function bgSetSource(blob, name) {
+  if (bgState.srcURL) URL.revokeObjectURL(bgState.srcURL);
+  if (bgState.resultURL) URL.revokeObjectURL(bgState.resultURL);
+  bgState.name = name || blob.name || 'image';
+  bgState.srcBlob = blob;
+  bgState.srcURL = URL.createObjectURL(blob);
+  bgState.resultBlob = null; bgState.resultURL = '';
+  bgState.status = ''; bgState.pct = 0;
+  render();
+}
+function bgSetStatus(text, pct) {
+  bgState.status = text;
+  if (typeof pct === 'number') bgState.pct = Math.max(0, Math.min(100, Math.round(pct)));
+  const st = $('#bgStatus'), pr = $('#bgProg');
+  if (st) st.textContent = text;
+  if (pr) { pr.value = bgState.pct; pr.style.display = 'block'; }
+}
+async function bgRemoveRun() {
+  if (!bgState.srcBlob || bgState.busy) return;
+  bgState.busy = true;
+  const go = $('#bgGo');
+  if (go) { go.disabled = true; go.textContent = 'Removing…'; }
+  try {
+    bgSetStatus('Loading the background-removal model…', 2);
+    if (!bgRemoveLib) bgRemoveLib = await import(BGREMOVER_CDN);
+    bgSetStatus('Removing the background…', 8);
+    const out = await bgRemoveLib.removeBackground(bgState.srcBlob, {
+      progress: (key, current, total) => {
+        const p = total > 0 ? Math.round((current / total) * 100) : 0;
+        if (String(key).indexOf('fetch') === 0) bgSetStatus('Downloading the AI model… ' + p + '%', Math.round(p * 0.6));
+        else if (String(key).indexOf('compute') === 0) bgSetStatus('Removing the background… ' + p + '%', 60 + Math.round(p * 0.4));
+        else bgSetStatus('Working… ' + p + '%', p);
+      },
+      output: { format: 'image/png', quality: 1 }
+    });
+    if (bgState.resultURL) URL.revokeObjectURL(bgState.resultURL);
+    bgState.resultBlob = out;
+    bgState.resultURL = URL.createObjectURL(out);
+    bgSetStatus('Done — background removed.', 100);
+    toast('Background removed. Download the PNG below.');
+    render();
+  } catch (e) {
+    bgSetStatus('', 0);
+    toast('Background removal failed — check the connection and try again.');
+  }
+  bgState.busy = false;
+  const go2 = $('#bgGo');
+  if (go2) { go2.disabled = !bgState.srcBlob; go2.textContent = 'Remove background'; }
 }
 // ---- Badge synthesizer (Prince, 2026-11-11) -----------------------
 // One tap turns any badge source into the site standard: metadata is
