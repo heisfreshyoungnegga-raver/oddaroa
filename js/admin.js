@@ -1023,6 +1023,7 @@ function encodeBadgeFile(file, cb) {
 // format for a cut-out: lossless, keeps the alpha channel, and the
 // PNG can be uploaded straight onto the Badges tab as a team badge.
 const BGREMOVER_CDN = 'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/dist/index.mjs';
+const BGREMOVER_CDN2 = 'https://unpkg.com/@imgly/background-removal@1.7.0/dist/index.mjs';
 const bgState = { name: '', srcBlob: null, srcURL: '', resultBlob: null, resultURL: '', busy: false, status: '', pct: 0, bg: 'checker' };
 let bgRemoveLib = null;
 
@@ -1107,33 +1108,139 @@ function bgSetStatus(text, pct) {
   if (st) st.textContent = text;
   if (pr) { pr.value = bgState.pct; pr.style.display = 'block'; }
 }
+async function bgImportWithTimeout(url, ms) {
+  let t = null;
+  try {
+    return await Promise.race([
+      import(url),
+      new Promise((_, rej) => { t = setTimeout(() => rej(new Error('model download timed out')), ms); })
+    ]);
+  } finally { if (t) clearTimeout(t); }
+}
+function bgLoadImage(blob) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(img.src); resolve(img); };
+    img.onerror = () => reject(new Error('That image could not be read.'));
+    img.src = URL.createObjectURL(blob);
+  });
+}
+function bgCanvasToBlob(canvas) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(b => b ? resolve(b) : reject(new Error('That image could not be processed.')), 'image/png');
+  });
+}
+async function bgDownscale(blob, maxSide) {
+  const img = await bgLoadImage(blob);
+  const sc = Math.min(1, maxSide / Math.max(img.width, img.height));
+  if (sc >= 1) return blob;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.width * sc));
+  c.height = Math.max(1, Math.round(img.height * sc));
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return bgCanvasToBlob(c);
+}
+async function bgRemoveFallback(blob) {
+  // Built-in remover, no download, no AI: flood-fill the background
+  // in from the picture edges. Each edge region (white surround, black
+  // screenshot bars, solid colour) is eaten away pixel by pixel while
+  // the colour stays close to where the fill came from, so a crest or
+  // logo in the middle is left untouched. Made for exactly the case
+  // the AI fails on: a logo screenshot on a phone.
+  const img = await bgLoadImage(blob);
+  const sc = Math.min(1, 1024 / Math.max(img.width, img.height));
+  const w = Math.max(1, Math.round(img.width * sc)), h = Math.max(1, Math.round(img.height * sc));
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const cx = c.getContext('2d');
+  cx.drawImage(img, 0, 0, w, h);
+  const id = cx.getImageData(0, 0, w, h), d = id.data;
+  const n = w * h, seen = new Uint8Array(n), cut = new Uint8Array(n);
+  const stack = new Int32Array(n);
+  const dist = (i, j) => {
+    const dr = d[i] - d[j], dg = d[i + 1] - d[j + 1], db = d[i + 2] - d[j + 2];
+    return Math.sqrt(dr * dr + dg * dg + db * db);
+  };
+  let sp = 0;
+  const seed = p => { if (!seen[p]) { seen[p] = 1; stack[sp++] = p; } };
+  for (let x = 0; x < w; x++) { seed(x); seed((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { seed(y * w); seed(y * w + w - 1); }
+  while (sp > 0) {
+    const p = stack[--sp], pi = p * 4;
+    cut[p] = 1;
+    const px = p % w, py = (p / w) | 0;
+    const nb = [];
+    if (px > 0) nb.push(p - 1);
+    if (px < w - 1) nb.push(p + 1);
+    if (py > 0) nb.push(p - w);
+    if (py < h - 1) nb.push(p + w);
+    for (const q of nb) {
+      if (seen[q]) continue;
+      if (dist(q * 4, pi) > 48) continue;
+      seen[q] = 1; stack[sp++] = q;
+    }
+  }
+  let cutCount = 0;
+  for (let p = 0; p < n; p++) if (cut[p]) { d[p * 4 + 3] = 0; cutCount++; }
+  if (cutCount < n * 0.01 || cutCount > n * 0.95) throw new Error('built-in remover found no clear background to remove');
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (d[(y * w + x) * 4 + 3] > 10) {
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+  }
+  if (x1 < x0) throw new Error('built-in remover found no clear background to remove');
+  cx.putImageData(id, 0, 0);
+  const pad = 4, cw = Math.min(w, x1 - x0 + 1 + pad * 2), ch = Math.min(h, y1 - y0 + 1 + pad * 2);
+  const out = document.createElement('canvas');
+  out.width = cw; out.height = ch;
+  out.getContext('2d').drawImage(c, Math.max(0, x0 - pad), Math.max(0, y0 - pad), cw, ch, 0, 0, cw, ch);
+  return bgCanvasToBlob(out);
+}
 async function bgRemoveRun() {
   if (!bgState.srcBlob || bgState.busy) return;
   bgState.busy = true;
   const go = $('#bgGo');
-  if (go) { go.disabled = true; go.textContent = 'Removing…'; }
+  if (go) { go.disabled = true; go.textContent = 'Removing\u2026'; }
   try {
-    bgSetStatus('Loading the background-removal model…', 2);
-    if (!bgRemoveLib) bgRemoveLib = await import(BGREMOVER_CDN);
-    bgSetStatus('Removing the background…', 8);
-    const out = await bgRemoveLib.removeBackground(bgState.srcBlob, {
-      progress: (key, current, total) => {
-        const p = total > 0 ? Math.round((current / total) * 100) : 0;
-        if (String(key).indexOf('fetch') === 0) bgSetStatus('Downloading the AI model… ' + p + '%', Math.round(p * 0.6));
-        else if (String(key).indexOf('compute') === 0) bgSetStatus('Removing the background… ' + p + '%', 60 + Math.round(p * 0.4));
-        else bgSetStatus('Working… ' + p + '%', p);
-      },
-      output: { format: 'image/png', quality: 1 }
-    });
+    bgSetStatus('Shrinking the picture for the remover\u2026', 2);
+    let work = bgState.srcBlob;
+    try { work = await bgDownscale(bgState.srcBlob, 1024); } catch (e) { work = bgState.srcBlob; }
+    bgSetStatus('Loading the background-removal model\u2026', 5);
+    let lib = null, aiErr = null;
+    try {
+      try { lib = await bgImportWithTimeout(BGREMOVER_CDN, 60000); }
+      catch (e1) { lib = await bgImportWithTimeout(BGREMOVER_CDN2, 60000); }
+      bgSetStatus('Removing the background\u2026', 8);
+      const out = await lib.removeBackground(work, {
+        progress: (key, current, total) => {
+          const p = total > 0 ? Math.round((current / total) * 100) : 0;
+          if (String(key).indexOf('fetch') === 0) bgSetStatus('Downloading the AI model\u2026 ' + p + '%', Math.round(p * 0.6));
+          else if (String(key).indexOf('compute') === 0) bgSetStatus('Removing the background\u2026 ' + p + '%', 60 + Math.round(p * 0.4));
+          else bgSetStatus('Working\u2026 ' + p + '%', p);
+        },
+        output: { format: 'image/png', quality: 1 }
+      });
+      if (bgState.resultURL) URL.revokeObjectURL(bgState.resultURL);
+      bgState.resultBlob = out;
+      bgState.resultURL = URL.createObjectURL(out);
+      bgSetStatus('Done \u2014 background removed.', 100);
+      toast('Background removed. Download the PNG below.');
+      render();
+      return;
+    } catch (e) { aiErr = e; }
+    bgSetStatus('AI model could not run (' + (aiErr && aiErr.message ? aiErr.message : 'unknown error') + ') \u2014 trying the built-in remover\u2026', 50);
+    const out = await bgRemoveFallback(work);
     if (bgState.resultURL) URL.revokeObjectURL(bgState.resultURL);
     bgState.resultBlob = out;
     bgState.resultURL = URL.createObjectURL(out);
-    bgSetStatus('Done — background removed.', 100);
-    toast('Background removed. Download the PNG below.');
+    bgSetStatus('Done \u2014 background removed with the built-in remover.', 100);
+    toast('Background removed with the built-in remover \u2014 the AI model could not load on this connection. Download the PNG below.');
     render();
   } catch (e) {
-    bgSetStatus('', 0);
-    toast('Background removal failed — check the connection and try again.');
+    bgSetStatus('Background removal failed: ' + (e && e.message ? e.message : 'unknown error'), 0);
+    toast('Background removal failed \u2014 ' + (e && e.message ? e.message : 'check the connection and try again.'));
   }
   bgState.busy = false;
   const go2 = $('#bgGo');
