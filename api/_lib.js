@@ -709,10 +709,14 @@ async function applyDepositRewards(userId, txnId, amountGhs, currency) {
   // attempt.amount_ghs here for exactly that reason — see
   // test-fee-basis.js, which fails if a charged total ever leaks in.
   // `amountGhs` arrives in the DEPOSIT currency (Flutterwave attempts
-  // hold raw naira in the amount_ghs column). Normalize once to the
-  // wallet currency (GHS) so cashback, bonus and commission all
-  // compute on cedis — the raw number used to be credited as cedis
-  // (GH₵30,000 on a ₦30,000 deposit, Nov 2026).
+  // hold raw naira in the amount_ghs column). The COMMISSION basis is
+  // normalized once to cedis below (the fee rule: commission is real
+  // money to the referrer, computed on the requested amount). But
+  // cashback and the first-deposit bonus land in the USER'S wallet, and
+  // the wallet holds the balance in the user's own currency units
+  // (push 167, 2026-12-02) — so those two credit in the DEPOSIT
+  // currency, never converted to cedis: converting a ₦17,000 bonus to
+  // GH₵146.55 stranded it the same way the old settle did.
   const rawAmount = Number(amountGhs);
   if (!(rawAmount > 0)) return;
   const s = await getSettings(['admin_commission_pct', 'user_cashback_pct', 'fx_ngn_per_ghs', 'deposit_bonus_ghs_ratio', 'deposit_bonus_ngn_ratio']);
@@ -721,7 +725,7 @@ async function applyDepositRewards(userId, txnId, amountGhs, currency) {
   const cashPct = Number(s.user_cashback_pct || 0);
   const commPct = Number(s.admin_commission_pct || 0);
   if (cashPct > 0) {
-    const cash = Math.round(amount * cashPct) / 100;
+    const cash = Math.round(rawAmount * cashPct) / 100;
     if (cash > 0) {
       const dupe = await sql('select id from wallet_transactions where external_ref = $1', ['cashback:' + txnId]);
       if (!dupe.length) {
@@ -749,9 +753,10 @@ async function applyDepositRewards(userId, txnId, amountGhs, currency) {
   );
   if (priorDeps[0].n === 0) {
     // First-deposit bonus keeps its deposit-currency rule (Nigeria:
-    // half, floored to the nearest 1,000) — computed on the raw naira
-    // amount first, then converted to cedis for the credit.
-    const bonus = convertAmount(firstDepositBonus(rawAmount, depCur, s), depCur, 'GHS', s.fx_ngn_per_ghs);
+    // half, floored to the nearest 1,000) and credits in the deposit
+    // currency — the wallet holds the balance in the user's own
+    // currency units (push 167).
+    const bonus = firstDepositBonus(rawAmount, depCur, s);
     if (bonus > 0) {
       const dupe = await sql('select id from wallet_transactions where external_ref = $1', ['firstbonus:' + txnId]);
       if (!dupe.length) {
@@ -1244,16 +1249,21 @@ async function settleFlwAttempt(attempt) {
     } catch (e) { /* diagnostics only */ }
     return 'unverified';
   }
-  // NAIRA LEAK FIX (2026-11-14): payment_attempts.amount_ghs holds the
-  // PROVIDER amount — for Flutterwave that is raw naira. Crediting it
-  // as cedis booked ~116x too much (GH₵30,000 on a ₦30,000 deposit).
-  // Convert to the wallet currency (GHS) at the platform rate
-  // (fx_ngn_per_ghs, editable in Platform Control) before any credit.
-  const fxSettings = await getSettings(['fx_ngn_per_ghs']);
-  const fx = Number(fxSettings.fx_ngn_per_ghs) > 0 ? Number(fxSettings.fx_ngn_per_ghs) : 140;
-  const creditGhs = convertAmount(Number(attempt.amount_ghs), attempt.currency || 'NGN', 'GHS', fx);
+  // WALLET UNITS (push 167, 2026-12-02): the wallet holds the balance
+  // in the USER'S currency units. Display (money()), sportsbook stakes
+  // (minBetStake), casino stakes and withdrawals all compare the raw
+  // number against balance_ghs with no conversion anywhere. The
+  // 2026-11-14 "naira leak fix" converted NGN deposits to real cedis
+  // (÷116) before crediting, so a ₦35,000 deposit landed as 301.72:
+  // the app showed "₦448.27", the ₦34,800 minimum stake and ₦232,000
+  // minimum withdrawal were unreachable, and the money sat stranded.
+  // There is no leak to fix — NGN withdrawals pay out via Flutterwave
+  // transfer in naira, never as cedis — so credit exactly the
+  // requested amount, in the deposit currency. (Raphael Aboderin,
+  // ₦35,000, 2026-12-02 18:00 UTC.)
+  const creditAmount = Number(attempt.amount_ghs);
   const depNote = (attempt.currency || 'NGN') === 'NGN'
-    ? `Flutterwave deposit (NGN ${Number(attempt.amount_ghs).toLocaleString('en-GB')} @ ${fx} -> GHS ${creditGhs.toFixed(2)})`
+    ? `Flutterwave deposit (NGN ${Number(attempt.amount_ghs).toLocaleString('en-GB')})`
     : 'Flutterwave deposit';
   const out = await sql(
     `with a as (
@@ -1271,7 +1281,7 @@ async function settleFlwAttempt(attempt) {
        where id = (select user_id from a) returning id
      )
      select (select count(*) from a) as settled, (select id from ins) as txn_id`,
-    [attempt.id, 'flw:' + attempt.intent_id, creditGhs, depNote]
+    [attempt.id, 'flw:' + attempt.intent_id, creditAmount, depNote]
   );
   if (Number(out[0].settled) === 1 && out[0].txn_id) {
     await ensureAdminTables();
@@ -1299,10 +1309,9 @@ async function settleFlwAttempt(attempt) {
 // endpoints answer 503 provider_not_configured and the deposit page
 // falls back to the (currently failing) ShinobiPay prompt.
 // Oddaroa charges NO deposit fee, so the amount OpusTack charges is
-// exactly the amount credited for GHS. For NGN the wallet is
-// GHS-denominated (settleFlwAttempt, 2026-11-14 naira leak fix), so
-// the raw naira converts to cedis at fx_ngn_per_ghs before any
-// credit — crediting raw naira booked ~116x too much.
+// exactly the amount credited. The wallet holds the balance in the
+// user's own currency units (push 167) — an NGN attempt credits its
+// raw naira, never a cedis conversion.
 function opustackConfig() {
   return {
     apiBase: (process.env.OPUSTACK_API_BASE || 'https://opustack-pay-production.up.railway.app').replace(/\/$/, ''),
@@ -1349,18 +1358,14 @@ async function settleOpusTackAttempt(attempt) {
     } catch (e) { /* diagnostics only */ }
     return 'unverified';
   }
-  // Oddaroa's wallet is GHS-denominated (settleFlwAttempt, 2026-11-14
-  // naira leak fix): an NGN attempt's raw naira converts to cedis at
-  // fx_ngn_per_ghs before any credit. GHS credits exactly the
-  // requested amount.
-  const fxSettings = await getSettings(['fx_ngn_per_ghs']);
-  const fx = Number(fxSettings.fx_ngn_per_ghs) > 0 ? Number(fxSettings.fx_ngn_per_ghs) : 140;
-  const creditGhs = currency === 'NGN'
-    ? convertAmount(Number(attempt.amount_ghs), 'NGN', 'GHS', fx)
-    : Number(attempt.amount_ghs);
+  // WALLET UNITS (push 167, 2026-12-02): see settleFlwAttempt — the
+  // wallet holds the balance in the user's currency units, so an NGN
+  // attempt credits its raw naira, never a cedis conversion. GHS
+  // credits exactly the requested amount.
+  const creditAmount = Number(attempt.amount_ghs);
   const method = currency === 'NGN' ? 'Card (OpusTack)' : 'MoMo (OpusTack)';
   const depNote = currency === 'NGN'
-    ? `OpusTack deposit (NGN ${Number(attempt.amount_ghs).toLocaleString('en-GB')} @ ${fx} -> GHS ${creditGhs.toFixed(2)})`
+    ? `OpusTack deposit (NGN ${Number(attempt.amount_ghs).toLocaleString('en-GB')})`
     : 'OpusTack hosted checkout deposit';
   const out = await sql(
     `with a as (
@@ -1378,7 +1383,7 @@ async function settleOpusTackAttempt(attempt) {
        where id = (select user_id from a) returning id
      )
      select (select count(*) from a) as settled, (select id from ins) as txn_id`,
-    [attempt.id, attempt.intent_id || attempt.reference, method, creditGhs, depNote]
+    [attempt.id, attempt.intent_id || attempt.reference, method, creditAmount, depNote]
   );
   if (Number(out[0].settled) === 1 && out[0].txn_id) {
     await ensureAdminTables();
@@ -1470,18 +1475,14 @@ async function settleAlphaPayAttempt(attempt) {
     } catch (e) { /* diagnostics only */ }
     return 'unverified';
   }
-  // Oddaroa's wallet is GHS-denominated (settleFlwAttempt, 2026-11-14
-  // naira leak fix): an NGN attempt's raw naira converts to cedis at
-  // fx_ngn_per_ghs before any credit. GHS credits exactly the
-  // requested amount.
-  const fxSettings = await getSettings(['fx_ngn_per_ghs']);
-  const fx = Number(fxSettings.fx_ngn_per_ghs) > 0 ? Number(fxSettings.fx_ngn_per_ghs) : 140;
-  const creditGhs = currency === 'NGN'
-    ? convertAmount(Number(attempt.amount_ghs), 'NGN', 'GHS', fx)
-    : Number(attempt.amount_ghs);
+  // WALLET UNITS (push 167, 2026-12-02): see settleFlwAttempt — the
+  // wallet holds the balance in the user's currency units, so an NGN
+  // attempt credits its raw naira, never a cedis conversion. GHS
+  // credits exactly the requested amount.
+  const creditAmount = Number(attempt.amount_ghs);
   const method = 'MoMo (AlphaPay)';
   const depNote = currency === 'NGN'
-    ? `AlphaPay deposit (NGN ${Number(attempt.amount_ghs).toLocaleString('en-GB')} @ ${fx} -> GHS ${creditGhs.toFixed(2)})`
+    ? `AlphaPay deposit (NGN ${Number(attempt.amount_ghs).toLocaleString('en-GB')})`
     : 'AlphaPay Softpay deposit';
   const out = await sql(
     `with a as (
@@ -1499,7 +1500,7 @@ async function settleAlphaPayAttempt(attempt) {
        where id = (select user_id from a) returning id
      )
      select (select count(*) from a) as settled, (select id from ins) as txn_id`,
-    [attempt.id, attempt.intent_id || attempt.reference, method, creditGhs, depNote]
+    [attempt.id, attempt.intent_id || attempt.reference, method, creditAmount, depNote]
   );
   if (Number(out[0].settled) === 1 && out[0].txn_id) {
     await ensureAdminTables();
