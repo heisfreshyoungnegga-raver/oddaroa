@@ -1108,12 +1108,12 @@ function bgSetStatus(text, pct) {
   if (st) st.textContent = text;
   if (pr) { pr.value = bgState.pct; pr.style.display = 'block'; }
 }
-async function bgImportWithTimeout(url, ms) {
+function bgTimeout(promise, ms, label) {
   let t = null;
   try {
-    return await Promise.race([
-      import(url),
-      new Promise((_, rej) => { t = setTimeout(() => rej(new Error('model download timed out')), ms); })
+    return Promise.race([
+      promise,
+      new Promise((_, rej) => { t = setTimeout(() => rej(new Error(label)), ms); })
     ]);
   } finally { if (t) clearTimeout(t); }
 }
@@ -1210,10 +1210,9 @@ async function bgRemoveRun() {
     bgSetStatus('Loading the background-removal model\u2026', 5);
     let lib = null, aiErr = null;
     try {
-      try { lib = await bgImportWithTimeout(BGREMOVER_CDN, 60000); }
-      catch (e1) { lib = await bgImportWithTimeout(BGREMOVER_CDN2, 60000); }
+      lib = await bgTimeout(Promise.any([import(BGREMOVER_CDN), import(BGREMOVER_CDN2)]), 45000, 'model download timed out');
       bgSetStatus('Removing the background\u2026', 8);
-      const out = await lib.removeBackground(work, {
+      const out = await bgTimeout(lib.removeBackground(work, {
         progress: (key, current, total) => {
           const p = total > 0 ? Math.round((current / total) * 100) : 0;
           if (String(key).indexOf('fetch') === 0) bgSetStatus('Downloading the AI model\u2026 ' + p + '%', Math.round(p * 0.6));
@@ -1221,7 +1220,7 @@ async function bgRemoveRun() {
           else bgSetStatus('Working\u2026 ' + p + '%', p);
         },
         output: { format: 'image/png', quality: 1 }
-      });
+      }), 90000, 'AI model download stalled');
       if (bgState.resultURL) URL.revokeObjectURL(bgState.resultURL);
       bgState.resultBlob = out;
       bgState.resultURL = URL.createObjectURL(out);
