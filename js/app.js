@@ -1623,15 +1623,19 @@ function walletHTML() {
     sectionBody = depositPanel;
   } else if (sec === 'withdraw') {
     // Prince, 2026-12-04: the winners gate shows a loading bar.
-    // Prince, 2026-12-05: a short line under the bar — "Continue
-    // with a few more deposits to unlock withdrawal". Still no
-    // toast, and nothing that names the number of deposits. The
-    // bar fills as deposits land; the gate itself still applies
-    // server-side and more deposits still unlock it.
+    // Prince, 2026-12-05: a gold notice card under the bar with a
+    // lock — "Your withdrawals are waiting for a few more deposits
+    // to unlock." (his words; the plain line from push 173 is gone).
+    // Still no toast, and nothing that names the number of deposits.
+    // The bar fills as deposits land; the gate itself still applies
+    // server-side and more deposits still unlock it. NOTE: this
+    // only ever renders for a gated winner — admins never see it,
+    // which is why Prince could not see the push 173 line on his
+    // own phone.
     const privileged = state.user && (state.user.role === 'admin' || state.user.role === 'super_admin');
     const gated = !privileged && w.has_won && (Number(w.deposits_completed) || 0) < 6;
     const pct = Math.min(100, Math.round(((Number(w.deposits_completed) || 0) / 6) * 100));
-    sectionBody = (gated ? '<div class="vbar"><i style="width:' + pct + '%"></i></div><div class="vbar-msg">Continue with a few more deposits to unlock withdrawal</div>' : '') + withdrawCardHTML(w);
+    sectionBody = (gated ? '<div class="vbar"><i style="width:' + pct + '%"></i></div><div class="vbar-msg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Your withdrawals are waiting for a few <b>more deposits</b> to unlock.</span></div>' : '') + withdrawCardHTML(w);
   } else {
     sectionBody = '<div class="card"><h3>Transactions</h3>' + (tx || '<p class="empty">No transactions yet.</p>') + '</div>';
   }
