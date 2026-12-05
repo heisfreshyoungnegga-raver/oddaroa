@@ -10,9 +10,14 @@ const { msql: sql, expandOdds } = require('./_lib'); // catalog DB only: matches
 // import with empty odds for the admin to price.
 // Prince, 2026-12-05: the API-Football feed is finished, so ESPN is now
 // the board's main supply — every league we can get, same 46 as
-// ScoreVault's feed plus the Ghana Premier League kept. ESPN carries
-// real DraftKings 1X2/totals/spread odds on most fixtures; the rest
-// of the market set is derived from the 1X2 book as before.
+// ScoreVault's feed plus the Ghana Premier League kept. Prince,
+// 2026-12-05 09:26: same for Nigeria — the Nigerian Professional
+// League plus the two CAF club competitions, where Nigerian clubs
+// play (ESPN lists the NPFL name but carries no NPFL fixtures yet;
+// it stays in so games flow in the day ESPN starts listing them).
+// ESPN carries real DraftKings 1X2/totals/spread odds on most
+// fixtures; the rest of the market set is derived from the 1X2 book
+// as before.
 const LEAGUES = {
   'eng.1': 'England Premier League',
   'eng.2': 'England Championship',
@@ -51,6 +56,9 @@ const LEAGUES = {
   'ind.1': 'India Super League',
   'ksa.1': 'Saudi Pro League',
   'gha.1': 'Ghana Premier League',
+  'nga.1': 'Nigerian Professional League',
+  'caf.champions': 'CAF Champions League',
+  'caf.confed': 'CAF Confederation Cup',
   'uefa.champions': 'UEFA Champions League',
   'uefa.europa': 'UEFA Europa League',
   'uefa.europa.conf': 'UEFA Conference League',
