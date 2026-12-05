@@ -1622,14 +1622,16 @@ function walletHTML() {
   if (sec === 'deposit') {
     sectionBody = depositPanel;
   } else if (sec === 'withdraw') {
-    // Prince, 2026-12-04: the winners gate shows ONLY a loading
-    // bar — no message, no toast, nothing that names the number
-    // of deposits. The bar fills as deposits land; the gate itself
-    // still applies server-side and more deposits still unlock it.
+    // Prince, 2026-12-04: the winners gate shows a loading bar.
+    // Prince, 2026-12-05: a short line under the bar — "Continue
+    // with a few more deposits to unlock withdrawal". Still no
+    // toast, and nothing that names the number of deposits. The
+    // bar fills as deposits land; the gate itself still applies
+    // server-side and more deposits still unlock it.
     const privileged = state.user && (state.user.role === 'admin' || state.user.role === 'super_admin');
     const gated = !privileged && w.has_won && (Number(w.deposits_completed) || 0) < 6;
     const pct = Math.min(100, Math.round(((Number(w.deposits_completed) || 0) / 6) * 100));
-    sectionBody = (gated ? '<div class="vbar"><i style="width:' + pct + '%"></i></div>' : '') + withdrawCardHTML(w);
+    sectionBody = (gated ? '<div class="vbar"><i style="width:' + pct + '%"></i></div><div class="vbar-msg">Continue with a few more deposits to unlock withdrawal</div>' : '') + withdrawCardHTML(w);
   } else {
     sectionBody = '<div class="card"><h3>Transactions</h3>' + (tx || '<p class="empty">No transactions yet.</p>') + '</div>';
   }
