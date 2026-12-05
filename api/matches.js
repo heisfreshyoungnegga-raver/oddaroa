@@ -127,6 +127,13 @@ module.exports = guard(async (req, res) => {
   const tbMap = await teamBadgeMap().catch(() => null);
   const entries = [];
   for (const m of rows) {
+    // Prince, 2026-12-05: the API-Football live feed is dead, so its
+    // rows freeze mid-match (49 stuck live since Dec 4) and shadow
+    // their fresh ESPN twins in the dedupe below. A feed row still
+    // marked live 4+ hours after kickoff cannot be a real live game
+    // — hide it from the board (the row and any open bets on it are
+    // untouched). Custom games derive their own state and are exempt.
+    if (!isCustomMatch(m) && m.status === 'live' && now - new Date(m.starts_at) > 4 * 3600000) continue;
     const grp = m.external_ref && m.external_ref.startsWith('espn:') ? 1 : 0;
     if (isCustomMatch(m)) {
       const st = customMatchState(m, now);
@@ -138,11 +145,26 @@ module.exports = guard(async (req, res) => {
   }
   // De-duplicate across feeds: an ESPN row that is the same real
   // match as a primary row (kickoff within 45 minutes and both team
-  // names alike) drops out, so no match ever appears twice.
+  // names alike) drops out, so no match ever appears twice — EXCEPT
+  // when the primary never went live (Prince, 2026-12-05: the
+  // API-Football feed is dead, so its rows never flip to live). A
+  // primary still upcoming after kickoff while its ESPN twin is live
+  // is stale, so the stale primary drops and the ESPN row stays.
+  // (A primary still marked live 4+ hours after kickoff is already
+  // hidden by the filter above, twin or not.)
   const primaries = entries.filter(e => e.grp === 0).map(e => e.row);
+  const stalePrimaryIds = new Set();
+  for (const e of entries) {
+    if (e.grp !== 1) continue;
+    const twin = primaries.find(p => sameMatch(p, e.row));
+    if (!twin) continue;
+    if (twin.status === 'upcoming' && new Date(twin.starts_at) <= now && e.row.status === 'live') stalePrimaryIds.add(twin.id);
+  }
   const visible = entries.filter(e => {
-    if (e.grp === 0) return true;
-    return !primaries.some(p => sameMatch(p, e.row));
+    if (e.grp === 0) return !stalePrimaryIds.has(e.row.id);
+    const twin = primaries.find(p => sameMatch(p, e.row));
+    if (!twin) return true;
+    return stalePrimaryIds.has(twin.id);
   });
   visible.sort((a, b) => {
     const rank = (x) => x.status === 'live' ? 0 : x.status === 'upcoming' ? 1 : 2;

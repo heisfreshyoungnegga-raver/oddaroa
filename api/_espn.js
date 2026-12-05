@@ -8,18 +8,59 @@ const { msql: sql, expandOdds } = require('./_lib'); // catalog DB only: matches
 // totals are converted to decimal; Double Chance is priced from the 1X2
 // book with standard bookmaking maths. Fixtures without ESPN odds
 // import with empty odds for the admin to price.
+// Prince, 2026-12-05: the API-Football feed is finished, so ESPN is now
+// the board's main supply — every league we can get, same 46 as
+// ScoreVault's feed plus the Ghana Premier League kept. ESPN carries
+// real DraftKings 1X2/totals/spread odds on most fixtures; the rest
+// of the market set is derived from the 1X2 book as before.
 const LEAGUES = {
   'eng.1': 'England Premier League',
+  'eng.2': 'England Championship',
   'esp.1': 'Spain LaLiga',
+  'esp.2': 'Spain LaLiga 2',
   'ita.1': 'Italy Serie A',
   'ger.1': 'Germany Bundesliga',
+  'ger.2': 'Germany 2. Bundesliga',
   'fra.1': 'France Ligue 1',
-  'por.1': 'Portugal Primeira Liga',
+  'fra.2': 'France Ligue 2',
   'ned.1': 'Netherlands Eredivisie',
+  'por.1': 'Portugal Primeira Liga',
+  'sco.1': 'Scotland Premiership',
+  'tur.1': 'Turkey Super Lig',
+  'rus.1': 'Russia Premier League',
+  'aut.1': 'Austria Bundesliga',
+  'den.1': 'Denmark Superliga',
+  'nor.1': 'Norway Eliteserien',
+  'swe.1': 'Sweden Allsvenskan',
+  'bel.1': 'Belgium Pro League',
+  'sui.1': 'Switzerland Super League',
+  'gre.1': 'Greece Super League',
+  'cze.1': 'Czech First League',
+  'bra.1': 'Brazil Serie A',
+  'arg.1': 'Argentina Liga Profesional',
+  'mex.1': 'Mexico Liga MX',
+  'usa.1': 'MLS',
+  'chi.1': 'Chile Primera Division',
+  'col.1': 'Colombia Primera A',
+  'ecu.1': 'Ecuador Liga Pro',
+  'per.1': 'Peru Liga 1',
+  'par.1': 'Paraguay Primera Division',
+  'uru.1': 'Uruguay Primera Division',
+  'jpn.1': 'Japan J1 League',
+  'aus.1': 'Australia A-League',
+  'ind.1': 'India Super League',
+  'ksa.1': 'Saudi Pro League',
+  'gha.1': 'Ghana Premier League',
   'uefa.champions': 'UEFA Champions League',
   'uefa.europa': 'UEFA Europa League',
-  'gha.1': 'Ghana Premier League',
-  'usa.1': 'MLS',
+  'uefa.europa.conf': 'UEFA Conference League',
+  'uefa.nations': 'UEFA Nations League',
+  'fifa.world': 'FIFA World Cup',
+  'conmebol.libertadores': 'CONMEBOL Libertadores',
+  'conmebol.sudamericana': 'CONMEBOL Sudamericana',
+  'concacaf.champions': 'CONCACAF Champions Cup',
+  'afc.champions': 'AFC Champions League',
+  'fifa.friendly': 'International Friendly',
 };
 
 function americanToDecimal(v) {
@@ -218,22 +259,22 @@ async function syncLeagues(leagues, offsets) {
 // without it, once today's games finish the site shows an empty list
 // until someone presses the admin Sync button (seen live 2026-11-03).
 async function refreshWindow(offsets) {
-  const jobs = [];
-  for (const slug of Object.keys(LEAGUES)) {
-    for (const offset of offsets) {
-      jobs.push(
-        fetchDay(slug, ymdOf(offset))
-          .then(async data => {
-            for (const ev of data.events || []) {
-              const m = mapEvent(ev, (data.leagues && data.leagues[0] && data.leagues[0].name) || LEAGUES[slug]);
-              if (m) await upsertMatch(m);
-            }
-          })
-          .catch(() => {})
-      );
+  const tasks = [];
+  for (const slug of Object.keys(LEAGUES)) for (const offset of offsets) tasks.push([slug, offset]);
+  let i = 0;
+  const workers = Array.from({ length: 10 }, async () => {
+    while (i < tasks.length) {
+      const [slug, offset] = tasks[i++];
+      try {
+        const data = await fetchDay(slug, ymdOf(offset));
+        for (const ev of data.events || []) {
+          const m = mapEvent(ev, (data.leagues && data.leagues[0] && data.leagues[0].name) || LEAGUES[slug]);
+          if (m) await upsertMatch(m);
+        }
+      } catch (e) { /* one league-day failing must not stop the rest */ }
     }
-  }
-  await Promise.all(jobs);
+  });
+  await Promise.all(workers);
 }
 async function refreshToday() { return refreshWindow([-1, 0, 1]); }
 
